@@ -20,6 +20,9 @@
  *   même dispatcher React — deux React dans l'arbre, exactement l'erreur que §2.3 du README
  *   explique pour le HMR.
  *
+ * Les attentes ne sont **jamais chronométrées** : `settle()` attend que le DOM se taise, pas
+ * un nombre de millisecondes fixé à l'avance — un `tick(80)` bien intentionné faisait
+ * rougir le test sous charge alors que le rendu, lui, était bon.
  * Toute `console.error` (avertissement React inclus) fait échouer le test : un `key` dupliqué
  * ou une prop DOM invalide ne doit pas passer inaperçu derrière un rendu qui « s'affiche ».
  */
@@ -115,7 +118,9 @@ globalThis.React = (await import('react')).default;
 const React = globalThis.React;
 
 const built = await Bun.build({
-  entrypoints: ['./src/index.js'],
+  // Absolu : écrit en relatif (`./src/index.js`), le test ne passait que lancé depuis `js/` et
+  // échouait en `ModuleNotFound` lancé depuis la racine — ce que la racine `package.json` fait.
+  entrypoints: [new URL('../src/index.js', import.meta.url).pathname],
   target: 'browser',
   format: 'esm',
   write: false,
@@ -140,16 +145,24 @@ if (!built.success) {
   process.exit(1);
 }
 // Le bundle est écrit **dans js/test** pour que son `import 'react'` résolve notre
-// node_modules (du /tmp, il ne trouverait rien), puis supprimé.
-const bundlePath = new URL('./.render-test-bundle.mjs', import.meta.url);
+// node_modules (du /tmp, il ne trouverait rien), puis supprimé. Nom unique par processus : deux
+// lancements simultanés (pré-commit déclenché sur trois fichiers, deux sessions en parallèle)
+// se marchaient dessus — constaté en `ENOENT … .render-test-bundle.mjs` sur l'`unlinkSync`
+// d'un fichier déjà parti chez l'autre.
+const bundlePath = new URL(`./.render-test-bundle-${process.pid}.mjs`, import.meta.url);
 writeFileSync(bundlePath, await built.outputs[0].text());
 let Widget;
+let exported = [];
 try {
   const mod = await import(bundlePath.pathname);
+  exported = Object.keys(mod);
   Widget = mod.default ?? globalThis.AirflowPlugin;
 } finally {
   unlinkSync(bundlePath);
 }
+// Un bundle creux doit crier **ici** : muet, il se lisait plus bas « 0 barre rendue », un faux
+// diagnostic de rendu pour ce qui est un problème de build.
+assert.equal(typeof Widget, 'function', `le bundle n'exporte aucun composant (exports: ${exported})`);
 
 const { createRoot } = await import('react-dom/client');
 
@@ -208,6 +221,60 @@ console.error = (...args) => {
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 const roots = [];
 
+// Attendre un **délai fixe** pour laisser le temps à React de peindre est une erreur : le premier
+// montage des 1127 runs du jeu de données dépassait les 80 ms du harnais dès que la machine était
+// occupée, et le test rougissait en « 0 !== 1127 » sans que le widget ait le moindre défaut
+// (mesuré le 21/11 : 0 barre à 80 ms, 1127 deux secondes plus tard — et vert dès qu'un
+// `console.error` s'intercalait, ce qui avait fait croire à un problème d'ordre d'assertions).
+// `settle()` remplace ces chronomètres : on laisse le DOM **se taire** `quiet` fois de suite.
+// Contrepartie assumée : une assertion **négative** (« rien ne doit se passer ») n'a rien à
+// attendre du silence — ces sites-là gardent un `tick()` commenté comme tel.
+// Le plafond est large à dessein : échouer parce que la machine est lente serait un faux
+// positif du même genre que le tick(80) d'avant. Il ne sert qu'à finir en erreur plutôt
+// qu'à boucler si le DOM ne se calme jamais.
+const settle = async ({ quiet = 3, ms = 25, budget = 15000 } = {}) => {
+  const deadline = Date.now() + budget;
+  let still = 0;
+  let last = win.document.body.innerHTML;
+  while (still < quiet) {
+    if (Date.now() > deadline) {
+      throw new Error(`le DOM ne se stabilise pas en ${budget} ms : rendu inachevé ou re-render en boucle`);
+    }
+    await tick(ms);
+    const now = win.document.body.innerHTML;
+    still = now === last ? still + 1 : 0;
+    last = now;
+  }
+};
+
+// `settle()` ne voit que ce qui a **déjà** changé. Ce qui part derrière une minuterie — le
+// tooltip, avec TIP_DELAY_MS = 100 — tombe justement dans ce silence : ces sites-là attendent la
+// condition elle-même, et l'assertion garde le dernier mot sur la valeur.
+const until = async (predicate, quoi, { budget = 8000, every = 20 } = {}) => {
+  const deadline = Date.now() + budget;
+  while (!predicate()) {
+    if (Date.now() + every > deadline) throw new Error(`toujours pas ${quoi} au bout de ${budget} ms`);
+    await tick(every);
+  }
+};
+
+// Les gardes « aucune écriture d'URL » comparent un TABLEAU, pas le DOM : le silence du DOM ne
+// leur dit rien, et les gestes des sections précédentes peuvent avoir une écriture en vol — vider
+// le tableau a cet instant imputerait au montage une écriture légitime d'ailleurs (constate sous
+// charge : `date=2026-11-10&tag=spark`, trace d'un ✕ de puce clique trois sections plus tot).
+const urlWritesQuiet = async ({ quiet = 4, every = 25, budget = 8000 } = {}) => {
+  const deadline = Date.now() + budget;
+  let still = 0;
+  let last = globalThis.__urlWrites.length;
+  while (still < quiet) {
+    if (Date.now() > deadline) throw new Error(`les écritures d'URL ne se calment pas en ${budget} ms`);
+    await tick(every);
+    const now = globalThis.__urlWrites.length;
+    still = now === last ? still + 1 : 0;
+    last = now;
+  }
+};
+
 const mount = async (search) => {
   win.location.search = search;
   const container = win.document.createElement('div');
@@ -215,7 +282,10 @@ const mount = async (search) => {
   const root = createRoot(container);
   roots.push(root);
   root.render(React.createElement(Widget));
-  await tick(80); // fetch stubbé + effets
+  await settle(); // fetch stubbé + effets
+  // Le jeu de données n'est jamais vide : zéro barre après le silence du DOM = montage raté, et ce
+  // message vaut mieux que trente assertions en cascade sur un contenant vide.
+  assert.ok(bars(container).length > 0, `aucune barre rendue pour ${search} : le mock de fetch est-il atteint ?`);
   return container;
 };
 
@@ -298,6 +368,13 @@ assert.deepEqual(
   ['spark_nightly', 'ALIVE'],
   `le 1er run le plus tôt doit être en haut, obtenu ${rowNames(auto)}`
 );
+// Chiffres releves **ici** : la section 6 demonte les vues precedentes pour que ses gardes d'URL
+// ne soient plus troublees par leurs ecritures en vol, et leurs conteneurs sont vides ensuite.
+const measured = { off: 0, five: 0, auto: 0 };
+measured.off = bars(off).length;
+measured.five = bars(five).length;
+measured.auto = bars(auto).length;
+
 const byLast = await mount('?date=2026-11-10&sort=last');
 assert.deepEqual(
   rowNames(byLast),
@@ -308,7 +385,7 @@ assert.deepEqual(
 /* ------------------------------- 2. tooltip unique ------------------------------- */
 
 hover(bars(auto)[3]);
-await tick(200); // TIP_DELAY_MS = 100
+await until(() => auto.querySelectorAll('[data-tip]').length > 0, 'le tooltip partagé')
 const tips = auto.querySelectorAll('[data-tip]');
 assert.equal(tips.length, 1, `un seul tooltip partagé, obtenu ${tips.length}`);
 const tipText = tips[0].textContent;
@@ -319,7 +396,7 @@ assert.match(tipText, /… \+\d+ autres/, 'la troncature à 5 runs doit être an
 
 // Survol d'une barre de l'autre vue : toujours un seul tooltip, dans ce contenant.
 hover(bars(off)[0]);
-await tick(200);
+await until(() => off.querySelectorAll('[data-tip]').length > 0, 'le tooltip suit le survol de l’autre vue')
 assert.equal(off.querySelectorAll('[data-tip]').length, 1, 'toujours un seul tooltip par vue');
 
 /* ------------------------------- 3. liens et navigation déléguée ------------------------------- */
@@ -331,13 +408,13 @@ globalThis.__navigated = [];
 const soloBar = off.querySelector('a[data-gk][href^="/dags/ALIVE/runs/"]');
 assert.ok(soloBar, 'un run isolé doit être un lien');
 click(soloBar);
-await tick();
+await settle();
 assert.equal(globalThis.__navigated.length, 1, 'le clic na pas été intercepté par le délégataire');
 assert.match(globalThis.__navigated[0], /^\/dags\/ALIVE\/runs\/manual__/, 'lien de run attendu');
 
 globalThis.__navigated = [];
 click(off.querySelector('a[href="/dags/ALIVE"]'));
-await tick();
+await settle();
 assert.deepEqual(globalThis.__navigated, ['/dags/ALIVE'], 'le nom du DAG mène à sa page');
 
 // En buckets : une barre saine et multiple ne doit **pas** être un lien (vue, pas lanceur).
@@ -345,7 +422,9 @@ globalThis.__navigated = [];
 const healthyBar = [...five.querySelectorAll('[data-gk]')].find((b) => b.tagName !== 'A');
 assert.ok(healthyBar, 'au moins un bucket multiple et sain ne doit pas être un lien');
 click(healthyBar);
-await tick();
+// Assertion **négative** : `settle()` n'a rien à attendre du silence ici. Un délai couvre le
+// TIP_DELAY (100 ms) et un tour de boucle React : de quoi voir partir une navigation indue.
+await tick(150);
 assert.equal(globalThis.__navigated.length, 0, 'un bucket sain ne navigue pas : vue, pas lanceur');
 
 globalThis.__navigated = [];
@@ -369,7 +448,8 @@ assert.equal(dayHrefs.size, 1, `une seule URL de journée, obtenues : ${[...dayH
 
 globalThis.__navigated = [];
 click(bucketLink, { ctrlKey: true, button: 1 });
-await tick();
+// Même raison que ci-dessus : négative, donc chronométrée.
+await tick(150);
 assert.equal(globalThis.__navigated.length, 0, 'clic molette / nouvel onglet laissé au navigateur');
 
 /* ------------------- 5. ruban : onglets, panneaux, puces, filtres ------------------- */
@@ -385,12 +465,12 @@ assert.equal(byText(tabs, /tab-filters/).getAttribute('aria-expanded'), 'true', 
 
 // Onglet actif + aucun filtre -> re-cliquer replie (les deux panneaux masqués).
 click(byText(tabs, /tab-filters/));
-await tick();
+await settle();
 assert.ok(hidden(uiNode(ribbonView, 'panel-filters')), "cliquer l'onglet actif replie le panneau");
 assert.ok(hidden(uiNode(ribbonView, 'panel-view')), 'le panneau Affichage reste masqué');
 assert.equal(bars(ribbonView).length, bars(auto).length, 'replier le ruban ne change pas la vue');
 click(byText(tabs, /tab-view/));
-await tick();
+await settle();
 assert.ok(!hidden(uiNode(ribbonView, 'panel-view')), "un onglet masqué s'ouvre au clic");
 assert.ok(hidden(uiNode(ribbonView, 'panel-filters')), 'un seul panneau visible à la fois');
 const viewPanel = uiNode(ribbonView, 'panel-view').textContent;
@@ -412,7 +492,7 @@ assert.ok(chipNodes(tagged).some((c) => /spark/.test(c.textContent)), 'la puce p
 // L'état arrivé par l'URL est coché (à vérifier **avant** de retirer la puce plus bas).
 assert.ok(pressed(tagged, 'failed'), '?state=failed arrive coché');
 click(uiNode(tagged, 'chip-state'));
-await tick(80);
+await settle();
 assert.deepEqual(chipNodes(tagged).map((c) => c.getAttribute('data-gk-ui')), ['chip-tag'], "le ✕ retire le filtre d'état");
 assert.ok(hidden(uiNode(tagged, 'chip-state')), 'la puce retirée reste dans le DOM, masquée');
 assert.ok(chipNodes(tagged).some((c) => /spark/.test(c.textContent)), 'les autres filtres restent actifs');
@@ -430,14 +510,14 @@ assert.deepEqual(
 assert.equal(uiNode(boxes, 'state-queued'), null, 'un état sans run et non sélectionné na pas de case');
 assert.ok(pressed(boxes, 'failed'), "l'état venu de l'URL est coché");
 click(uiNode(boxes, 'state-success'));
-await tick(80);
+await settle();
 assert.ok(pressed(boxes, 'success'), 'la case se coche au clic');
 assert.ok(
   chipNodes(boxes).some((c) => /success/.test(c.textContent) && /failed/.test(c.textContent)),
   'la puce cumule les deux états'
 );
 click(uiNode(boxes, 'state-failed'));
-await tick(80);
+await settle();
 assert.ok(!pressed(boxes, 'failed'), 're-cliquer décoche (retrait par la case)');
 assert.ok(
   chipNodes(boxes).every((c) => !/failed/.test(c.textContent)),
@@ -463,19 +543,19 @@ assert.ok(bars(folded).length < bars(auto).length, 'la vue est bien filtrée sur
 assert.equal(chipNodes(folded).length, 1, 'une puce « états » visible');
 const filtersTab = byText(uiNodes(folded, 'tab-'), /tab-filters/);
 if (hidden(uiNode(folded, 'panel-filters'))) click(filtersTab); // → ouvert sur Filtres, dans tous les cas
-await tick();
+await settle();
 assert.ok(!hidden(uiNode(folded, 'panel-filters')), 'point de départ : Filtres ouvert');
 click(filtersTab); // onglet actif -> repli
-await tick();
+await settle();
 assert.ok(hidden(uiNode(folded, 'panel-filters')), 'le panneau se replie même avec des filtres actifs');
 assert.equal(chipNodes(folded).length, 1, 'la puce survit au repli : la vue reste explicable');
 const barsFolded = bars(folded).length;
 click(uiNode(folded, 'chip-state')); // retirer le filtre SANS ouvrir le panneau
-await tick(80);
+await settle();
 assert.equal(chipNodes(folded).length, 0, 'la puce se retire ruban replié');
 assert.ok(bars(folded).length > barsFolded, 'le retrait du filtre change bien la vue');
 click(byText(uiNodes(folded, 'tab-'), /tab-filters/));
-await tick();
+await settle();
 assert.ok(!hidden(uiNode(folded, 'panel-filters')), 'le rouvrir reste un clic');
 
 /* Puce d'état de la fenêtre : l'étendue affichée en deux caractères, le mode, et un clic
@@ -488,32 +568,32 @@ assert.match(zoomChip().textContent, /\d+ h/, 'la puce porte l\'étendue de la f
 assert.ok(zoomChip().textContent.includes('🕐'), 'journée complète = horloge');
 assert.ok(attr(zoomChip(), 'title').includes('Journée complète'), 'le mode annoncé vient bien de ?zoom=day');
 click(zoomChip());
-await tick(80);
+await settle();
 assert.ok(zoomChip().textContent.includes('🔍'), 'un clic passe en zoom auto');
 assert.match(uiNode(zoom, 'panel-view').textContent, /Zoom auto/, 'le bouton de langlet Affichage a suivi la puce');
 assert.ok(attr(zoomChip(), 'title').includes('Cliquer pour afficher les 24 h'), "l'infobulle annonce la bascule inverse");
 click(zoomChip());
-await tick(80);
+await settle();
 assert.ok(zoomChip().textContent.includes('🕐'), 'second clic : retour à la journée complète');
 assert.match(uiNode(zoom, 'panel-view').textContent, /Journée complète/, 'et le bouton de langlet suit aussi');
 // Repliée, la puce reste le seul moyen d'agir sur la fenêtre : elle doit continuer à répondre.
 click(byText(uiNodes(zoom, 'tab-'), /tab-view/));
-await tick();
+await settle();
 click(byText(uiNodes(zoom, 'tab-'), /tab-view/));
-await tick();
+await settle();
 assert.ok(hidden(uiNode(zoom, 'panel-view')), 'panneau replié');
 click(zoomChip());
-await tick(80);
+await settle();
 assert.ok(zoomChip().textContent.includes('🔍'), 'la bascule fonctionne aussi ruban replié');
 
 /* Les étapes sont un réglage de **regroupement**, pas un filtre : elles vivent dans
    l'onglet Affichage, ne produisent pas de puce retirables, et survivent à la
    réinitialisation des filtres (mais voyagent toujours dans l'URL, `?stages=`). */
 click(byText(uiNodes(ribbonView, 'tab-'), /tab-filters/));
-await tick();
+await settle();
 assert.ok(!uiNode(ribbonView, 'panel-filters').textContent.includes('grupes'), 'plus de champ Étapes dans langlet Filtres');
 click(byText(uiNodes(ribbonView, 'tab-'), /tab-view/));
-await tick();
+await settle();
 assert.ok(uiNode(ribbonView, 'panel-view').textContent.includes('Ordre des groupes'), 'Étapes rangé dans langlet Affichage');
 
 const dirty = await mount('?date=2026-11-10&tag=spark&state=failed&q=alive&stages=collecte');
@@ -523,15 +603,15 @@ assert.deepEqual(
   'trois puces : les étapes ne sont pas un filtre'
 );
 click(byText(uiNodes(dirty, 'tab-'), /tab-filters/));
-await tick();
+await settle();
 const reset = [...dirty.querySelectorAll('button')].find((b) => /Réinitialiser les filtres/.test(b.textContent || ''));
 assert.ok(reset && !reset.disabled, "réinitialisation active dès qu'un filtre est actif");
 click(reset);
-await tick(80);
+await settle();
 assert.equal(chipNodes(dirty).length, 0, 'plus aucune puce visible après réinitialisation');
 assert.match(dirty.textContent, /2026-11-10/, 'la date survit à la réinitialisation des filtres');
 click(byText(uiNodes(dirty, 'tab-'), /tab-view/));
-await tick();
+await settle();
 assert.ok(
   uiNode(dirty, 'panel-view').querySelector('[data-gk-ui="stages-input"]').value === 'collecte',
   'le réglage des groupes survit, lui aussi, à la réinitialisation'
@@ -545,8 +625,15 @@ assert.ok(resetAgain.disabled, "réinitialisation désactivée quand aucun filtr
 // Affichage → un clic → l'UI d'Airflow **recrée notre composant**, le nœud du ruban est
 // remplacé. Deux choses ne doivent plus s'ensuivre : un panneau refermé « tout seul », et une
 // navigation offerte à l'hôte par une écriture d'URL inutile au montage.
+// Hygiene du harnais : les vues des sections precedentes sont toujours montees, donc toujours
+// susceptibles d'ecrire dans l'URL. On demonte tout ce qui vit encore **avant** de vider — sans
+// ça, un ✕ de puce clique trois sections plus tot se retrouve impute au montage (constate sous
+// charge : `date=2026-11-10&tag=spark` dans le tableau pourtant vide a l'instant du montage).
+for (const root of roots.splice(0)) root.unmount();
+await urlWritesQuiet();
 globalThis.__urlWrites = [];
 const hostile = await mount('?date=2026-11-10&bin=auto'); // `bin=auto` est redondant : à laisser tel quel
+await urlWritesQuiet();
 assert.deepEqual(
   globalThis.__urlWrites,
   [],
@@ -557,7 +644,7 @@ assert.deepEqual(
 // que de le supposer (un clic sur l'onglet actif replie, c'est son rôle).
 const viewTab = uiNode(hostile, 'tab-view');
 if (hidden(uiNode(hostile, 'panel-view'))) click(viewTab);
-await tick(30);
+await settle();
 assert.equal(hidden(uiNode(hostile, 'panel-view')), false, 'point de départ : Affichage ouvert');
 
 // L'hôte fait son remontage : démontage, puis nouveau rendu dans un autre conteneur — le
@@ -566,11 +653,12 @@ roots[roots.length - 1].unmount();
 const again = await mount('?date=2026-11-10&bin=auto');
 assert.equal(hidden(uiNode(again, 'panel-view')), false, 'le panneau choisi survit au remontage de l\'hôte');
 assert.equal(hidden(uiNode(again, 'panel-filters')), true, 'et l\'autre reste replié : rien n\'a été réinitialisé');
+await urlWritesQuiet(); // meme raison : laisser arriver ce qui devait arriver, puis conclure
 assert.deepEqual(globalThis.__urlWrites, [], 'un remontage ne déclenche toujours aucune écriture d\'URL');
 
 // Le premier vrai geste, lui, écrit bien — et ne charrie que des clés de la VUE.
 click(uiNode(again, 'window-chip'));
-await tick(30);
+await until(() => globalThis.__urlWrites.length > 0, 'l\'écriture d\'URL provoquée par le geste')
 assert.deepEqual(
   globalThis.__urlWrites,
   ['date=2026-11-10&zoom=day'],
@@ -578,16 +666,21 @@ assert.deepEqual(
 );
 
 /* Le hic-up lui-même : un remontage ne doit plus effacer le Gantt le temps d'un aller-retour
-   API. Pour que l'assertion prouve quelque chose, la réponse est volontairement **lente** : sans
-   mémoire, le composant remonté n'aurait encore rien et afficherait « Loading… » au moment où on
-   le lit. */
+   API. Pour que l'assertion prouve quelque chose, la réponse est volontairement **retardée** :
+   sans mémoire, le composant remonté n'aurait encore rien et afficherait « Loading… » au moment
+   où on le lit. Retardée ne veut pas dire chronométrée : la promesse est **suspendue** et le test
+   garde la main sur son arrivée. Un `setTimeout(…, 250)` et un `settle({ budget: 200 })` jouaient
+   une course de montres — perdue d'avance sur une machine saturée, où le test échouait sans que
+   le widget ait tort. */
 const fastFetch = globalThis.fetch;
 let slowCalls = 0;
+let pending = [];
 const slowFetch = async (...args) => {
   slowCalls += 1;
   const result = await fastFetch(...args);
-  return new Promise((resolve) => setTimeout(() => resolve(result), 250));
+  return new Promise((resolve) => pending.push(() => resolve(result)));
 };
+const releaseSlow = () => pending.splice(0).forEach((resolve) => resolve());
 
 const remembered = await mount('?date=2026-11-10&bin=auto'); // réponse rapide : la journée entre en mémoire
 const shownBars = bars(remembered).length;
@@ -600,11 +693,11 @@ win.document.body.appendChild(flashContainer);
 const flashRoot = createRoot(flashContainer);
 roots.push(flashRoot);
 flashRoot.render(React.createElement(Widget));
-await tick(40); // largement de quoi peindre, bien avant la réponse lente
+await settle(); // réponse suspendue : rien ne peut arriver pendant qu'on lit
 assert.equal(bars(flashContainer).length, shownBars, 'le remontage redessine depuis la mémoire : pas de page blanche');
 assert.ok(!/Loading/.test(flashContainer.textContent), 'aucun « Loading… » pendant le rafraîchissement');
-await tick(320);
 assert.equal(slowCalls, 1, 'la requête de rafraîchissement est quand même partie (pas de données périmées gardées)');
+releaseSlow(); // on la laisse atterrir avant de passer à la suite
 
 /* Même mémoire côté navigation de journée en journée — le ⬅️/➡️ frénétique. Une journée déjà
    vue se redessine **sans** « Loading… » ; une journée inédite affiche « Loading… », jamais la
@@ -618,18 +711,19 @@ const nextButton = dayBefore.querySelector('button[aria-label="Jour suivant"]');
 assert.ok(prevButton && nextButton, 'les boutons de jour existent');
 globalThis.fetch = slowFetch;
 click(prevButton); // → 2026-11-08, jamais vue
-await tick(40);
+await settle(); // la réponse de 2026-11-08 est suspendue : « Loading… » ne peut pas être un faux positif
 assert.ok(/Loading/.test(dayBefore.textContent), 'journée inédite : on montre « Loading… », pas la journée précédente');
 click(nextButton); // → 2026-11-09, en mémoire
-await tick(40);
+await settle(); // idem : la requête de fond court, elle ne peut pas avoir répondu
 assert.equal(bars(dayBefore).length, dayBeforeBars, 'journée déjà vue : elle se redessine instantanément');
 assert.ok(!/Loading/.test(dayBefore.textContent), 'et sans « Loading… » pendant que la requête de fond court');
+releaseSlow();
+await settle(); // rien ne doit rester en vol au démontage
 globalThis.fetch = fastFetch;
 
 /* ------------------------------- 7. filets ------------------------------- */
 
-// Chiffres relevés **avant** de démonter : après `unmount`, les conteneurs sont vides.
-const measured = { off: bars(off).length, five: bars(five).length, auto: bars(auto).length };
+// Les conteneurs sont vides depuis la section 6 : les chiffres viennent du relevé du montage.
 for (const root of roots) root.unmount();
 console.error = realError;
 assert.deepEqual(complaints, [], `avertissements React pendant le rendu :\n${complaints.join('\n')}`);
