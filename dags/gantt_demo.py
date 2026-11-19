@@ -10,7 +10,6 @@ tags differents, chevauchements) sans mobiliser le moindre DAG d'exemple.
 
 from __future__ import annotations
 
-import random
 import time
 from datetime import UTC, datetime
 
@@ -25,6 +24,13 @@ def _today_utc_midnight() -> datetime:
 DEFAULT_KWARGS = {"retries": 0}
 
 
+def _jitter(min_s: int, max_s: int) -> int:
+    """Duree de sleep bornee, stable pour une heure donnee : la journee reste variee et la demo
+    devient reproductible. Sortir de `random.*` n'est pas cosmétique : bandit B311 est bloquant."""
+    hour = get_current_context()["logical_date"].hour
+    return min_s + (hour * 7) % (max_s - min_s + 1)
+
+
 @dag(
     schedule="@hourly",
     start_date=_today_utc_midnight(),
@@ -36,17 +42,17 @@ DEFAULT_KWARGS = {"retries": 0}
 def gantt_demo_finance():
     @task
     def extract():
-        time.sleep(random.randint(3, 8))
+        time.sleep(_jitter(3, 8))
         print("extract OK")
 
     @task
     def transform():
-        time.sleep(random.randint(3, 8))
+        time.sleep(_jitter(3, 8))
         print("transform OK")
 
     @task
     def load():
-        time.sleep(random.randint(2, 5))
+        time.sleep(_jitter(2, 5))
         print("load OK")
 
     extract() >> transform() >> load()
@@ -63,7 +69,7 @@ def gantt_demo_finance():
 def gantt_demo_quality():
     @task
     def ingest():
-        time.sleep(random.randint(3, 10))
+        time.sleep(_jitter(3, 10))
         print("ingest OK")
 
     @task
