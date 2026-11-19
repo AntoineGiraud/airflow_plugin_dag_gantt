@@ -1,7 +1,7 @@
 import React from 'react';
 import { Select } from './Select';
 import { BIN_OPTIONS } from '../lib/aggregation';
-import { DEFAULT_COLOR, NBSP, PANEL_TABS, SORT_OPTIONS, STATE_COLORS } from '../lib/constants';
+import { NBSP, PANEL_TABS, SORT_OPTIONS, stateColor } from '../lib/constants';
 import { shiftDate, todayLocal } from '../lib/time';
 import { clip } from '../lib/tipText';
 import { Box, Button, Flex, HStack, Input, Spacer, Text, VStack } from '../lib/host';
@@ -101,12 +101,14 @@ const FilterChip = ({ name, shown, label, value, onClear }) => (
    muette pendant que la puce, elle, affiche encore ce filtre), et les états absents
    n'encombrent pas le panneau. */
 const StateChecks = ({ states, stateSet, counts, onToggle }) => {
-  const shownStates = states.filter((s) => (counts[s] || 0) > 0 || stateSet.has(s));
+  const countByState = new Map(Object.entries(counts));
+  const countOf = (state) => countByState.get(state) ?? 0;
+  const shownStates = states.filter((s) => countOf(s) > 0 || stateSet.has(s));
   return (
     <HStack gap={3} flexWrap="wrap" data-gk-ui="state-checks">
       {shownStates.map((s) => {
         const active = stateSet.has(s);
-        const count = counts[s] || 0;
+        const count = countOf(s);
         return (
           <HStack
             key={s}
@@ -129,7 +131,7 @@ const StateChecks = ({ states, stateSet, counts, onToggle }) => {
               borderRadius="3px"
               borderWidth="1px"
               borderColor="border.default"
-              bg={active ? STATE_COLORS[s] || DEFAULT_COLOR : 'transparent'}
+              bg={active ? stateColor(s) : 'transparent'}
               color="white"
               fontSize="9px"
               lineHeight="12px"

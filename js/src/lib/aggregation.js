@@ -12,7 +12,7 @@
  * Node, ce que le composant ne peut pas être.
  */
 import { fmtDuration } from './time.js';
-import { BAR_HEIGHT, DEFAULT_COLOR, MIN_COUNT_PX, MIN_DUR_PX, ROW_HEIGHT, STATE_COLORS } from './constants.js';
+import { BAR_HEIGHT, MIN_COUNT_PX, MIN_DUR_PX, ROW_HEIGHT, stateColor } from './constants.js';
 
 const MINUTE_MS = 60000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -29,26 +29,28 @@ export const BIN_OPTIONS = [
   { value: '60m', label: 'Agrégation : 1 h' },
 ];
 
-const BIN_MS = {
-  '1m': MINUTE_MS,
-  '5m': 5 * MINUTE_MS,
-  '15m': 15 * MINUTE_MS,
-  '30m': 30 * MINUTE_MS,
-  '60m': HOUR_MS,
-};
+/* Millisecondes par granularité du select : `get` rend `undefined` pour `auto` et pour tout
+   inconnu, ce qui est exactement le contrat de `parseBin`. */
+const BIN_MS_BY_NAME = new Map([
+  ['1m', MINUTE_MS],
+  ['5m', 5 * MINUTE_MS],
+  ['15m', 15 * MINUTE_MS],
+  ['30m', 30 * MINUTE_MS],
+  ['60m', HOUR_MS],
+]);
 
-const BIN_NAMES = {
-  [MINUTE_MS]: '1 min',
-  [5 * MINUTE_MS]: '5 min',
-  [15 * MINUTE_MS]: '15 min',
-  [30 * MINUTE_MS]: '30 min',
-  [HOUR_MS]: '1 h',
-};
+const BIN_LABEL_BY_MS = new Map([
+  [MINUTE_MS, '1 min'],
+  [5 * MINUTE_MS, '5 min'],
+  [15 * MINUTE_MS, '15 min'],
+  [30 * MINUTE_MS, '30 min'],
+  [HOUR_MS, '1 h'],
+]);
 
 /** '5m' -> 300000 · 'off' -> null (désactivé) · 'auto'/inconnu -> undefined. */
 export const parseBin = (value) => {
   if (value === 'off') return null;
-  return Object.prototype.hasOwnProperty.call(BIN_MS, value) ? BIN_MS[value] : undefined;
+  return BIN_MS_BY_NAME.get(value);
 };
 
 /**
@@ -66,7 +68,7 @@ export const autoBinMs = (spanMs) => {
 /** Libellé lisible d'une granularité ('off' / '5 min' / '1 h'…). */
 export const binLabel = (binMs) => {
   if (binMs == null) return 'off';
-  return BIN_NAMES[binMs] || `${Math.round(binMs / MINUTE_MS)} min`;
+  return BIN_LABEL_BY_MS.get(binMs) ?? `${Math.round(binMs / MINUTE_MS)} min`;
 };
 
 /** Du plus « grave » au plus tranquille : un bucket rouge dès un run échoué. */
@@ -263,7 +265,7 @@ export const barLabel = (item, geometry) => {
  * quand un run y tourne. Les couleurs sont des tokens du thème de l'hôte, jamais des hex.
  */
 export const barVisualProps = (item) => ({
-  bg: STATE_COLORS[item.state] || DEFAULT_COLOR,
+  bg: stateColor(item.state),
   color: 'white',
   borderRadius: '3px',
   fontSize: '10px',

@@ -19,6 +19,11 @@ export const STATE_COLORS = {
   planned: 'stone.solid',
 };
 export const DEFAULT_COLOR = 'gray.solid';
+
+const STATE_COLOR_BY_STATE = new Map(Object.entries(STATE_COLORS));
+
+/** Couleur de l'état, `gray.solid` pour un état que l'hôte inventerait (un run inconnu doit rester peignable). */
+export const stateColor = (state) => STATE_COLOR_BY_STATE.get(state) ?? DEFAULT_COLOR;
 export const STATE_ORDER = ['queued', 'running', 'success', 'failed'];
 
 export const LABEL_WIDTH = 280; // colonne de gauche : 150 px garantis au nom + place pour les badges

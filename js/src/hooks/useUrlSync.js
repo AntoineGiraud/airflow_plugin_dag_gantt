@@ -3,7 +3,23 @@ import { HasSearchParams, Router } from '../lib/host';
 
 /* --------- Etat des filtres dans l'URL (partageable, pas d'historique) --------- */
 
-export const URL_KEYS = ['date', 'q', 'tag', 'state', 'sort', 'zoom', 'group', 'stages', 'collapsed', 'bin'];
+/* Le contrat d'URL, au seul endroit où il existe : chaque paramètre porte son **lecteur**, dans
+   l'ordre de sérialisation. Une clé ajoutée à `viewToQuery` sans ici ne sort plus de l'URL — visible
+   au premier rendu, au lieu d'un paramètre qui s'évapore en silence. */
+const URL_FIELDS = Object.entries({
+  date: (q) => q.date,
+  q: (q) => q.q,
+  tag: (q) => q.tag,
+  state: (q) => q.state,
+  sort: (q) => q.sort,
+  zoom: (q) => q.zoom,
+  group: (q) => q.group,
+  stages: (q) => q.stages,
+  collapsed: (q) => q.collapsed,
+  bin: (q) => q.bin,
+});
+
+export const URL_KEYS = URL_FIELDS.map(([key]) => key);
 
 export const readInitialQuery = () => {
   try {
@@ -17,7 +33,10 @@ export const readInitialQuery = () => {
    L'objet `query` est neuf à chaque rendu (il sort de `viewToQuery`), sa forme sérialisée ne
    change que si la vue change — comparer la chaîne évite d'écrire dans l'URL à chaque rendu. */
 const serialize = (query) =>
-  URL_KEYS.filter((k) => query[k]).map((k) => `${k}=${encodeURIComponent(query[k])}`).join('&');
+  URL_FIELDS.map(([key, read]) => [key, read(query)])
+    .filter(([, value]) => value)
+    .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+    .join('&');
 
 /* Ecrit les parametres non par defaut dans la query string (replaceState /
    setSearchParams replace = pas de spam dans l'historique). Les parametres etrangers a la
@@ -48,8 +67,9 @@ const useUrlSyncRouter = (query) => {
     sp.forEach((v, k) => {
       if (!URL_KEYS.includes(k)) merged.set(k, v);
     });
-    URL_KEYS.forEach((k) => {
-      if (query[k]) merged.set(k, query[k]);
+    URL_FIELDS.forEach(([key, read]) => {
+      const value = read(query);
+      if (value) merged.set(key, value);
     });
     if (merged.toString() !== sp.toString()) setSp(merged, { replace: true });
   }, [nextSearch, sp, setSp]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -67,8 +87,9 @@ const useUrlSyncHistory = (query) => {
     try {
       const url = new URL(window.location.href);
       URL_KEYS.forEach((k) => url.searchParams.delete(k));
-      URL_KEYS.forEach((k) => {
-        if (query[k]) url.searchParams.set(k, query[k]);
+      URL_FIELDS.forEach(([key, read]) => {
+        const value = read(query);
+        if (value) url.searchParams.set(key, value);
       });
       if (url.search !== window.location.search) {
         window.history.replaceState(window.history.state, '', url);

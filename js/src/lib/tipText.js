@@ -26,9 +26,9 @@ export const tipTextFor = (item) => {
       `${fmtDuration(item.endMs - item.startMs)}${tags}`
     );
   }
-  const repartition = Object.keys(item.states)
-    .sort((a, b) => item.states[b] - item.states[a] || a.localeCompare(b))
-    .map((state) => `${state} ${item.states[state]}`)
+  const repartition = Object.entries(item.states)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([state, count]) => `${state} ${count}`)
     .join(' · ');
   const lines = item.runs
     .slice(0, TIP_RUN_LINES)

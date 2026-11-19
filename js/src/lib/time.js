@@ -56,7 +56,7 @@ export const fmtSpanShort = (ms) => {
 // Plus petit palier tel qu'on garde <= MAX_TICKS graduations sur le span donne.
 export const pickStepMs = (spanMs) => {
   const step = TICK_STEPS_MIN.find((m) => spanMs / (m * 60000) <= MAX_TICKS);
-  return (step || TICK_STEPS_MIN[TICK_STEPS_MIN.length - 1]) * 60000;
+  return (step || TICK_STEPS_MIN.at(-1)) * 60000;
 };
 
 /* Fenetre affichee : journee complete [00:00, 24:00), ou zoom sur les runs filtres

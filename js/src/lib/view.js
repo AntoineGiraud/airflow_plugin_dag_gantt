@@ -76,6 +76,16 @@ export const mergeLegendStates = (allStates) =>
 /** De quoi animer les barres en cours : sans mouvement, l'horloge tourne à 60 s au lieu de 5 s. */
 export const hasLiveRuns = (runs) => runs.some((r) => r.state === 'running' || r.state === 'queued');
 
+/* Compareurs par critère, clés = les `value` de `SORT_OPTIONS`. Le tri vient de l'URL, donc d'une
+   saisie : une Map à lecture contrôlée plutôt qu'un objet indexé par cette saisie. */
+const SORT_COMPARATORS = new Map([
+  ['first', (a, b) => a.firstStart - b.firstStart || a.dagId.localeCompare(b.dagId)],
+  ['last', (a, b) => b.lastEnd - a.lastEnd || a.dagId.localeCompare(b.dagId)],
+  ['duration', (a, b) => b.maxDuration - a.maxDuration],
+  ['count', (a, b) => b.count - a.count || a.dagId.localeCompare(b.dagId)],
+  ['name', (a, b) => a.dagId.localeCompare(b.dagId)],
+]);
+
 /**
  * Une ligne par DAG, triée selon le critère choisi (`nowQ` : temps gelé pour les runs en cours).
  *
@@ -93,7 +103,7 @@ export const buildRows = (filtered, sortKey, nowQ) => {
   });
   const list = Array.from(byDag.entries()).map(([dagId, runs]) => {
     runs.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
-    const lastRun = runs[runs.length - 1];
+    const lastRun = runs.at(-1);
     const lastEnd = Date.parse(lastRun.end) || Date.parse(lastRun.start) || nowQ;
     // Reduce et non Math.max(...runs) : sans plafond API, une journée peut porter
     // assez de runs pour faire exploser la pile avec un spread.
@@ -112,14 +122,7 @@ export const buildRows = (filtered, sortKey, nowQ) => {
       maxDuration,
     };
   });
-  const comparators = {
-    first: (a, b) => a.firstStart - b.firstStart || a.dagId.localeCompare(b.dagId),
-    last: (a, b) => b.lastEnd - a.lastEnd || a.dagId.localeCompare(b.dagId),
-    duration: (a, b) => b.maxDuration - a.maxDuration,
-    count: (a, b) => b.count - a.count || a.dagId.localeCompare(b.dagId),
-    name: (a, b) => a.dagId.localeCompare(b.dagId),
-  };
-  return list.sort(comparators[sortKey] || comparators[DEFAULT_SORT]);
+  return list.sort(SORT_COMPARATORS.get(sortKey) ?? SORT_COMPARATORS.get(DEFAULT_SORT));
 };
 
 /** Étapes saisies + rangs de fréquence : les deux entrées de `buildGroups`. */

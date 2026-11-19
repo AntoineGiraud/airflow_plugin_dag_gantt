@@ -1,5 +1,5 @@
 import React from 'react';
-import { DEFAULT_COLOR, STATE_COLORS } from '../lib/constants';
+import { stateColor } from '../lib/constants';
 import { Box, Button, HStack, Text } from '../lib/host';
 
 /* Légende du bas = filtre multi-états cliquable (rien de sélectionné = tous les états).
@@ -32,7 +32,7 @@ export const StateLegend = ({ legendStates, allStates, stateSet, toggleState, ha
             width="12px"
             height="12px"
             borderRadius="2px"
-            bg={STATE_COLORS[s] || DEFAULT_COLOR}
+            bg={stateColor(s)}
             outline={active ? '2px solid' : 'none'}
             outlineColor="fg.default"
             outlineOffset="1px"
