@@ -106,6 +106,15 @@ const DagGanttWidget = () => {
     setStateFilter([]);
   }, []);
 
+  /* Clic sur un libellé de tag (badge de ligne ou en-tête de groupe) : **le même filtre que le
+     sélecteur du ruban**, seulement un déclencheur de plus — la puce « tag : … », le `<select>` et
+     l'URL `?tag=` suivent donc d'eux-mêmes. Recliquer le tag actif le retire : sans ça, on ne pouvait
+     s'en défaire qu'en remontant au ruban. `useCallback` **stable** : `DagRow` est mémoïsé et une
+     fonction neuve à chaque rendu lui ferait perdre son `React.memo` sur des milliers de barres. */
+  const toggleTagFilter = useCallback((tag) => {
+    setTagFilter((prev) => (prev === tag ? '' : tag));
+  }, []);
+
   // Onglet actif + ouvert/replié du ruban : état **local**, jamais dans l'URL partageable.
   const ribbon = useRibbon();
 
@@ -243,9 +252,15 @@ const DagGanttWidget = () => {
 
   return (
     <Box p={4} maxW="100%" overflowX="auto">
-      {/* Un seul <style> pour l'hover des rares liens (nom du DAG, barres en échec) : les
-          <a> natifs ne peuvent pas recevoir de prop Chakra `_hover`. */}
-      <style>{'.gk-nav{color:inherit;text-decoration:none;cursor:pointer}.gk-nav:hover{text-decoration:underline}'}</style>
+      {/* Un seul <style> pour l'hover des liens (nom du DAG, barres en échec) et des badges de tag :
+          les <a> natifs ne peuvent pas recevoir de prop Chakra `_hover`. `.gk-tag` rend le badge
+          cliquable lisible comme tel (curseur, soulignement au survol) sans dessin de lien. */}
+      <style>{
+        '.gk-nav{color:inherit;text-decoration:none;cursor:pointer}' +
+        '.gk-nav:hover{text-decoration:underline}' +
+        '.gk-tag{color:inherit;text-decoration:none;cursor:pointer}' +
+        '.gk-tag:hover{text-decoration:underline}'
+      }</style>
       <VStack alignItems="stretch" gap={3}>
         <ControlRibbon
           ribbon={ribbon}
@@ -301,6 +316,8 @@ const DagGanttWidget = () => {
           onToggleGroup={toggleCollapse}
           stages={stages}
           tagRank={tagRank}
+          activeTag={tagFilter}
+          onFilterTag={toggleTagFilter}
           itemsByDag={itemsByDag}
           date={date}
           dayStart={day.startMs}

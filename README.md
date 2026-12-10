@@ -47,16 +47,20 @@ exactement la même image de la plateforme.
 - **Couleurs et thème 100 % natifs** : le widget consomme le design system d'Airflow, branding
   d'instance inclus (mécanisme expliqué en §2.3) ;
 - **Filtres instantanés** (nom de DAG/run, tag, état) sans rappel serveur ;
+- **Les étiquettes de tag sont cliquables** : un clic filtre la vue sur ce tag — ça passe dans l'URL
+  (`?tag=`), donc dans le lien qu'on colle ; `Ctrl` (ou `Maj`/`Alt`)+clic ouvre la liste **native**
+  des DAGs portant ce tag dans un autre onglet. Le badge reste un vrai `<a href="/dags?tags=…">` : le
+  clic du milieu et « ouvrir dans un nouvel onglet » du navigateur fonctionnent aussi ;
 - **Un ruban de contrôles à deux onglets** (🔍 Filtres / ⚙️ Affichage), à la Word/Excel : la ligne du
   haut ne garde que la date, les onglets, une puce d'état `🔍 9 h` / `🕐 24 h` (cliquable : elle
   bascule zoom auto ↔ journée complète) et le compteur de runs ; les **puces de filtres** collées aux
   onglets rappellent ce qui filtre et se retirent d'un ✕ — le panneau se replie donc sans jamais
   perdre la trace des filtres ; un `✕ Réinitialiser les filtres` remet la vue à zéro (date conservée) ;
 - **Runs en cours** : la barre s'étire jusqu'à l'instant T, vue rafraîchie toutes les 30 s ;
-- **Vue d'ensemble, pas un lanceur** : seuls le **nom du DAG** (page du DAG) et les barres qui
-  servent à quelque chose sont cliquables — un **run unique** ouvre sa grille, un **bucket**
-  (ou une barre en échec) ouvre la liste des runs du DAG **filtrée sur la journée affichée**,
-  sans filtre d'état. Tout le reste se lit sur place, au survol.
+- **Vue d'ensemble, pas un lanceur** : seuls le **nom du DAG** (page du DAG), les **étiquettes de
+  tag** (liste native filtrée) et les barres qui servent à quelque chose sont cliquables — un **run
+  unique** ouvre sa grille, un **bucket** (ou une barre en échec) ouvre la liste des runs du DAG
+  **filtrée sur la journée affichée**, sans filtre d'état. Tout le reste se lit sur place, au survol.
 
 **En pratique :** menu **Parcourir → Dag Gantt**, choix de la date. C'est tout. L'heure de fin de
 journée se règle dans l'onglet ⚙️ Affichage (`Fin de journée`) et passe dans l'URL, donc dans les
@@ -324,7 +328,7 @@ js/                               sources React (webpack + bun, externals global
   src/components/                 rendu : `GanttChart` (chargement / vide / gantt groupé ou à plat,
                                    + le calque `pointer-events: none` des repères verticaux),
                                    `GridGuides` (les traits de grille), `Bar`, `DagRow`, `GroupHeader`,
-                                   `TimeScale`, `RunningNowLine`,
+                                   `TagBadge` (étiquette-lien), `TimeScale`, `RunningNowLine`,
                                    `StateLegend`, `HoverTip`, `Select`, `ControlRibbon`
   src/DagGanttWidget.jsx          le **conteneur** : état de la vue, `useMemo` de dérivation,
                                    assemblage (l'état vit là, les composants reçoivent des props)
@@ -336,7 +340,7 @@ plans/                            plans d'architecture (dont les choix de distri
 ### 3.4 Tests
 
 ```bash
-cd js && bun install && bun run test && bun run test:dom && cd ..   # ~270 assertions JS, ~2 s
+cd js && bun install && bun run test && bun run test:dom && cd ..   # ~500 assertions JS, ~2 s
 bunx react-doctor@0.9.22          # santé du front : score + pièges React (0,4 s à chaud, 3 s à froid)
 ./build.sh
 uv venv .venv && uv pip install --python .venv/bin/python dist/*.whl pytest httpx
@@ -368,7 +372,9 @@ Côté JS, deux étages, parce qu'ils ne prouvent pas la même chose :
   (happy-dom, seule dév-dependance ajoutée pour ça ; la wheel ne change pas) sur **1127 runs** et
   compte ce qui est rendu : `bin=off` → 1127 barres, buckets 5 min → **170**, auto → **30**, un seul
   tooltip, des liens sur le nom du DAG, les runs uniques et les buckets (journée, sans état) et les
-  **traits de grille** qui traversent le corps (continus + pointillés). Les externals de
+  **traits de grille** qui traversent le corps (continus + pointillés) et les **tags cliquables** —
+  clic simple qui filtre sans naviguer, `Ctrl`+clic qui laisse la main au navigateur, et le fait
+  qu'aucun de ces clics ne doit faire quitter la page du Gantt. Les externals de
   production (`@chakra-ui/react`, `react-router-dom`) y sont stubbés comme l'hôte les fournit, et le
   test **échoue sur le moindre avertissement React** — une clé dupliquée ne doit pas survivre behind
   un rendu « qui s'affiche quand même ». Il vérifie aussi le **contrat de bout en bout** de la journée

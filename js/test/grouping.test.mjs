@@ -12,6 +12,7 @@ import {
   OTHER_GROUP,
   buildGroups,
   computeTagRank,
+  dagsTagHref,
   normalizeTag,
   parseStages,
   primaryTagOf,
@@ -100,5 +101,13 @@ const failedRows = [
 ];
 const withFails = buildGroups(failedRows, [], computeTagRank(failedRows));
 assert.equal(withFails[0].failedCount, 1, 'failedCount compte les runs en échec du groupe');
+
+/* ------------------------------- lien de tag (Ctrl+clic) ------------------------------- */
+
+// La clé `tags` est celle que l'hôte utilise déjà pour ses propres liens (`/dags?owners=…`) : un tag
+// avec espaces ou accents doit survivre à l'URL, sinon le Ctrl+clic ouvre une liste vide.
+assert.equal(dagsTagHref('collecte'), '/dags?tags=collecte');
+assert.equal(dagsTagHref('dbt-freshness'), '/dags?tags=dbt-freshness');
+assert.equal(dagsTagHref('réseau & cie'), `/dags?tags=${encodeURIComponent('réseau & cie')}`);
 
 console.log('grouping.test.mjs : tags principaux, étapes prioritaires et ordre des groupes — ok');

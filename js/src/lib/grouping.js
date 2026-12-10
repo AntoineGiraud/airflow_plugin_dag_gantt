@@ -10,6 +10,16 @@
 
 export const OTHER_GROUP = 'autre';
 
+/**
+ * Liste native des DAGs pré-filtrée sur un tag — la destination d'un **Ctrl+clic** sur un libellé de
+ * tag (le clic simple, lui, filtre le Gantt sans quitter la vue journée).
+ *
+ * Clé vérifiée dans le bundle de l'hôte (`airflow/ui/dist/assets/index-*.js`) : l'enum des paramètres
+ * d'URL expose `tags` (et `tags_match_mode`), et l'hôte fabrique déjà `/dags?owners=…`,
+ * `/dags?scheduling_state=…` sur le même modèle.
+ */
+export const dagsTagHref = (tag) => `/dags?tags=${encodeURIComponent(tag)}`;
+
 export const normalizeTag = (t) => String(t || '').trim().toLowerCase();
 
 // Liste d'étapes priorisées saisie par l'utilisateur : « collecte, normalisation, export ».

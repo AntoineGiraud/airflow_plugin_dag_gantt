@@ -344,7 +344,14 @@ assert.equal(bars(off).length, runs.length, 'bin=off : une barre par run, compor
 // Liens = 1 par DAG (le nom) + 1 **par barre cliquable**, et avec bin=off chaque run est
 // une barre => tout le monde est cliquable (run unique). Les échecs ne sont plus un cas
 // particulier : c'est `count === 1` qui ouvre le lien.
-assert.equal(links(off).length, 2 + runs.length, `liens = noms de DAG + runs uniques (${runs.length} attendus)`);
+// Liens = 1 par DAG (le nom) + 1 **par barre cliquable** + les libellés de tag cliquables — ici un
+// seul : l'en-tête du groupe « spark » (les badges de ligne masquent le tag déjà porté par cet
+// en-tête). Avec bin=off chaque run est une barre unique, donc tout le monde est cliquable.
+assert.equal(
+  links(off).length,
+  3 + runs.length,
+  `liens = noms de DAG + runs uniques + badge de tag de l'en-tête (${runs.length} runs attendus)`
+);
 
 const five = await mount('?date=2026-11-10&bin=5m');
 // 1126 runs * 44,8 s depuis 09:00 = 14 h pile -> 169 tranches de 5 min + la barre du DAG calme.
@@ -447,6 +454,64 @@ assert.ok(
   evening.querySelectorAll('[data-gk-grid="tick"]').length >= 6,
   'les graduations étiquetées sont dessinées elles aussi'
 );
+
+/* Un libellé de tag est un lien : clic simple = filtre local, Ctrl+clic = liste native des DAGs.
+
+   Les événements sont dispatchés **`cancelable`** : le `click()` du harnais ne l\'est pas, et un
+   `preventDefault()` posé sur un événement non annulable ne peut rien — happy-dom aurait alors suivi
+   le `href` du badge, navigué, et vidé le document de tous les conteneurs montés (constaté : la
+   section « ruban » ne trouvait plus une seule barre). C\'est aussi ce qui rend l\'assertion
+   « le clic simple est empêché » lisible : on relit `defaultPrevented`. */
+const clickTag = (el, init = {}) => {
+  const event = new win.MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init });
+  el.dispatchEvent(event);
+  return event;
+};
+/* Ctrl+clic testé **`href` retiré et définitivement** : happy-dom n\'a pas de notion d\'« onglet » et
+   suivrait le lien dans la page courante — et comme il lit l\'attribut **après** la fin de la
+   propagation, le remettre juste après le dispatch ne sauvait rien (constaté : la page partait sur
+   `/dags?tags=spark` et le document se vidait de tous les conteneurs montés). Ce qu\'on juge ici est
+   la décision du gestionnaire (ne rien empêcher = le navigateur garde la main) ; que le badge pointe
+   sur la liste native est vérifié séparément sur l\'attribut, avant ce retrait. */
+const ctrlClickTag = (el) => {
+  el.removeAttribute('href');
+  return clickTag(el, { ctrlKey: true });
+};
+
+const tagLink = auto.querySelector('a[data-gk-tag]');
+assert.ok(tagLink, 'les libellés de tag doivent être cliquables');
+assert.equal(tagLink.getAttribute('href'), '/dags?tags=spark', 'Ctrl+clic : la liste native du tag');
+
+// Clic simple : on filtre sans naviguer, et l\'en-tête de groupe sous le badge ne se replie pas.
+globalThis.__navigated = [];
+globalThis.__urlWrites = [];
+assert.equal(clickTag(tagLink).defaultPrevented, true, 'clic simple : la navigation est annulée');
+await settle();
+assert.equal(globalThis.__navigated.length, 0, 'un clic sur un tag ne doit pas naviguer');
+assert.equal(attr(uiNode(auto, 'chip-tag'), 'data-visible'), 'yes', 'la puce du filtre tag apparaît');
+assert.equal(rowNames(auto).length, 2, "cliquer le tag de l'en-tête ne replie pas le groupe");
+assert.ok(
+  globalThis.__urlWrites.some((w) => w.includes('tag=spark')),
+  'le filtre porté par un clic est partageable dans l\'URL'
+);
+
+// Re-clic sur le tag actif : le filtre se retire (sinon il faudrait remonter au ruban pour s\'en
+// défaire).
+clickTag(auto.querySelector('a[data-gk-tag]'));
+await settle();
+assert.equal(attr(uiNode(auto, 'chip-tag'), 'data-visible'), 'no', 'le second clic retire le filtre');
+
+// Ctrl+clic : rien n\'est empêché (le navigateur ouvre la liste) et **rien** n\'arrive dans la vue.
+// Assertion négative : `tick` couvre le TIP_DELAY et un tour de boucle React, `settle()` n\'a rien à
+// attendre du silence.
+assert.equal(ctrlClickTag(auto.querySelector('a[data-gk-tag]')).defaultPrevented, false,
+  'Ctrl+clic : le gestionnaire laisse la main au navigateur');
+await tick(150);
+assert.equal(attr(uiNode(auto, 'chip-tag'), 'data-visible'), 'no', 'Ctrl+clic ne filtre pas la vue');
+// Filet : aucune des quatre interactions ci-dessus n\'a quitté la page du Gantt — les conteneurs
+// montés par la suite partent du même document.
+assert.match(win.location.href, /dag-gantt/, `le test a navigué hors du Gantt : ${win.location.href}`);
+assert.ok(bars(auto).length > 0, 'la vue du haut a survécu aux clics de tag');
 
 /* ------------------------------- 3. liens et navigation déléguée ------------------------------- */
 

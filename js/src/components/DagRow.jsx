@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { Bar } from './Bar';
+import { TagBadge } from './TagBadge';
 import { packLanes } from '../lib/aggregation';
 import { LABEL_WIDTH, MAX_LANES, ROW_HEIGHT } from '../lib/constants';
 import { Badge, Box, Flex, Text } from '../lib/host';
@@ -15,6 +16,8 @@ export const DagRow = React.memo(function DagRow({
   tags,
   primaryTag,
   groupTag,
+  activeTag,
+  onFilterTag,
   windowStart,
   windowSpan,
   chartWidth,
@@ -46,7 +49,7 @@ export const DagRow = React.memo(function DagRow({
           </Text>
         </a>
         {shownTags.map((t) => (
-          <Badge key={t} size="sm" colorPalette="purple" fontSize="9px" flexShrink={0}>{t}</Badge>
+          <TagBadge key={t} tag={t} active={t === activeTag} onFilterTag={onFilterTag} />
         ))}
         {runCount > 1 && (
           <Badge size="sm" colorPalette="gray" fontSize="9px" flexShrink={0}>{runCount}×{/* runs */ ''}</Badge>
