@@ -105,6 +105,7 @@ export const GanttChart = React.memo(function GanttChart({
   dayLabel,
   ticks,
   marks = [],
+  gridMarks = [],
   utcMidnightMs = [],
   chartRef,
   now,
@@ -152,6 +153,9 @@ export const GanttChart = React.memo(function GanttChart({
           réapparaît dans les 3 px qui les séparent. `pointerEvents="none"` : elle ne prend jamais
           ni le survol d'une barre ni le clic d'un tag.
 
+          `gridMarks` et non `marks` : l'axe dédouble ses crans de 4 h qui tombent sur une graduation
+          étiquetée, le corps doit les garder tous (voir `GridGuides`).
+
           Décalée de `LABEL_WIDTH` : la zone de temps commence là, et c'est en pourcentage de cette
           zone que graduations, crans et barres sont posés. */}
       <Box
@@ -162,7 +166,7 @@ export const GanttChart = React.memo(function GanttChart({
         right={0}
         pointerEvents="none"
       >
-        <GridGuides ticks={ticks} marks={marks} />
+        <GridGuides marks={gridMarks} />
       </Box>
       {grouped ? (
         <GroupedRows

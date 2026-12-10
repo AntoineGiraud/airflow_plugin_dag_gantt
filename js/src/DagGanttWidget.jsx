@@ -204,6 +204,11 @@ const DagGanttWidget = () => {
     () => buildMarks({ windowStart, windowSpan, ticks }),
     [windowStart, windowSpan, ticks]
   );
+  // Les mêmes heures rondes pour la **grille du corps**, sans dédoublonnage : l'axe peut bien sauter un
+  // cran qui retombe sur une graduation étiquetée, le corps n'a de toute façon plus de graduation à
+  // cet endroit — et sans ça, une journée calendaire (graduations toutes les 2 h sur des heures paires)
+  // se retrouverait sans un seul trait de grille.
+  const gridMarks = useMemo(() => buildMarks({ windowStart, windowSpan }), [windowStart, windowSpan]);
   const utcMidnightMs = useMemo(
     () =>
       utcMidnights(windowStart, windowStart + windowSpan).filter((t) => t !== windowStart),
@@ -325,6 +330,7 @@ const DagGanttWidget = () => {
           dayLabel={dayLabel}
           ticks={ticks}
           marks={marks}
+          gridMarks={gridMarks}
           utcMidnightMs={utcMidnightMs}
           chartRef={chartRef}
           now={now}

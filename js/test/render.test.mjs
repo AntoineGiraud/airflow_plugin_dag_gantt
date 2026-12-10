@@ -435,24 +435,29 @@ assert.equal(off.querySelectorAll('[data-tip]').length, 1, 'toujours un seul too
 
 /* ------------------------------- 2bis. grille verticale et tags cliquables ------------------------------- */
 
-/* Journée calendaire (24 h) : les graduations tombent toutes les 2 h sur des heures paires, donc
-   aucun cran de 4 h ne leur échappe — la grille du corps ne porte que des traits continus. */
-const gridAuto = auto.querySelectorAll('[data-gk-grid]');
-assert.ok(gridAuto.length >= 13, `les graduations doivent traverser les lignes, obtenu ${gridAuto.length}`);
+/* Le corps du Gantt ne porte **que** les crans de 4 h calés sur minuit local. Les graduations de l'axe
+   y ont été essayées et le verdict de l'utilisateur est tombé : « trop de traits » — une journée à 24 h
+   en ajoute une douzaine, et plus aucun ne se lit comme un repère.
 
-/* Journée à 19 h, fenêtre complète : les graduations tombent sur des heures impaires et les six
-   crans de 4 h locaux (20 h la veille, 00, 04, 08, 12, 16 h) ont chacun leur trait. C'est LE point
-   qui manquait à l'utilisateur (« je ne vois pas les barres verticales aux 4 h ») : avant, ces traits
+   Corollaire à protéger : le dédoublonnage de l'axe (un cran sauté quand il retombe sur une graduation
+   étiquetée) ne s'applique **pas** au corps. En journée calendaire, les graduations tombent toutes les
+   2 h sur des heures paires : répercuter ce tri viderait complètement la grille. */
+const gridAuto = auto.querySelectorAll('[data-gk-grid]');
+assert.equal(gridAuto.length, 6, `six traits de 4 h dans le corps, obtenu ${gridAuto.length}`);
+assert.ok(
+  [...gridAuto].every((el) => attr(el, 'data-gk-grid') === 'mark'),
+  'la grille du corps ne dessine que les heures rondes, aucune graduation de l\'axe'
+);
+
+/* Journée à 19 h, fenêtre complète : les graduations tombent sur des heures impaires et les six crans
+   de 4 h locaux (20 h la veille, 00, 04, 08, 12, 16 h) ont chacun leur trait. C'est LE point qui
+   manquait à l'utilisateur (« je ne vois pas les barres verticales aux 4 h ») : avant, ces traits
    vivaient dans le seul bandeau d'échelle, haut de 30 px. */
 const evening = await mount('?date=2026-11-10&zoom=0&bin=15m', { dayEnd: '19' });
 assert.equal(
   evening.querySelectorAll('[data-gk-grid="mark"]').length,
   6,
   'les six crans de 4 h locaux sont dessinés dans le corps'
-);
-assert.ok(
-  evening.querySelectorAll('[data-gk-grid="tick"]').length >= 6,
-  'les graduations étiquetées sont dessinées elles aussi'
 );
 
 /* Un libellé de tag est un lien : clic simple = filtre local, Ctrl+clic = liste native des DAGs.

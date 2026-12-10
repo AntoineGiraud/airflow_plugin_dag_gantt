@@ -21,11 +21,12 @@ exactement la même image de la plateforme.
 - **Une ligne `00h UTC` traverse le graphique** : la frontière du jour universel, celle contre
   laquelle on compare les heures `run_after` d'Airflow, reste trouvable à l'œil quelle que soit la
   borne choisie ;
-- **Une grille verticale traverse tout le corps du graphique** : les graduations de l'échelle du haut
-  descendent en trait continu jusqu'à la dernière ligne, les heures rondes (0, 4, 8, 12, 16, 20 h
-  locales) en pointillé. Une barre de 20 minutes ne se date plus à l'estime, et la grille se met à
-  l'heure de la fenêtre affichée quand on zoome. `border.emphasized` (token du thème, §2.3) sous un
-  calque `pointer-events: none` : elle ne dérobe ni clic ni survol ;
+- **Six traits verticaux traversent le corps du graphique** : les heures rondes locales (0, 4, 8, 12,
+  16, 20 h), en pointillé, du bandeau d'échelle jusqu'à la dernière ligne — une barre de 20 minutes ne
+  se date plus à l'estime. Eux seuls : descendre aussi les graduations de l'axe a été essayé et le
+  verdict est net (« trop de traits ») — une journée calendaire en ajoute une douzaine, et le repère
+  des 4 h disparaissait dans le bruit. `border.emphasized` (token du thème, §2.3) sous un calque
+  `pointer-events: none` : la grille ne dérobe ni clic ni survol ;
 - **Une ligne par DAG**, une barre par **tranche de temps**, positionnée et dimensionnée en temps
   réel ; la **ligne entière se surligne** au survol (`bg.emphasized`) — dans une vue à 100 DAGs,
   retrouver les barres de l'un d'eux ne demande plus de suivre la ligne de l'œil. C'est un `:hover`
@@ -201,10 +202,10 @@ contre laquelle on compare les `run_after` de la base — n'est plus au bord de 
 dessinée en `2px` de `fg` (token du thème, jamais un hex : §2.3), **étiquetée**, et traverse les
 lignes de DAG sous un calque `pointer-events: none` — elle ne dérobe donc ni le clic ni le survol
 d'une barre. En face, les crans de 4 h alignés sur minuit local ne sont plus de simples encoches : ils
-traversent le corps du graphique **en pointillé**, pendant que les graduations de l'échelle — elles,
-descendues **en trait continu** — suivent la fenêtre affichée. Deux familles, deux usages : « où est
-midi ? » se lit sur les pointillés quelle que soit la borne, « à quelle heure finit cette barre ? » se
-descend depuis l'étiquette du haut.
+traversent le corps du graphique **en pointillé**, et y sont les seuls traits — les graduations de
+l'échelle, elles, suivent la fenêtre affichée mais restent dans leur bandeau. L'essayage a été fait :
+descendre aussi ces graduations doublait le nombre de traits et faisait perdre ce que le repère a à
+dire (« où est midi ? », quelle que soit la borne de journée).
 
 ---
 
@@ -375,7 +376,8 @@ Côté JS, deux étages, parce qu'ils ne prouvent pas la même chose :
   (happy-dom, seule dév-dependance ajoutée pour ça ; la wheel ne change pas) sur **1127 runs** et
   compte ce qui est rendu : `bin=off` → 1127 barres, buckets 5 min → **170**, auto → **30**, un seul
   tooltip, des liens sur le nom du DAG, les runs uniques et les buckets (journée, sans état) et les
-  **traits de grille** qui traversent le corps (continus + pointillés) et les **tags cliquables** —
+  **six traits de 4 h** qui traversent le corps — et rien d'autre (une journée calendaire ne doit pas
+  les voir disparaître derrière les graduations de l'axe) et les **tags cliquables** —
   clic simple qui filtre sans naviguer, `Ctrl`+clic qui laisse la main au navigateur, et le fait
   qu'aucun de ces clics ne doit faire quitter la page du Gantt. Les externals de
   production (`@chakra-ui/react`, `react-router-dom`) y sont stubbés comme l'hôte les fournit, et le
