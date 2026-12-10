@@ -27,7 +27,10 @@ exactement la même image de la plateforme.
   l'heure de la fenêtre affichée quand on zoome. `border.emphasized` (token du thème, §2.3) sous un
   calque `pointer-events: none` : elle ne dérobe ni clic ni survol ;
 - **Une ligne par DAG**, une barre par **tranche de temps**, positionnée et dimensionnée en temps
-  réel ;
+  réel ; la **ligne entière se surligne** au survol (`bg.emphasized`) — dans une vue à 100 DAGs,
+  retrouver les barres de l'un d'eux ne demande plus de suivre la ligne de l'œil. C'est un `:hover`
+  CSS, **pas** un état React : piloté par React, chaque changement de ligne re-rendrait les ~1 100
+  barres de la page ;
 - **Runs agrégés par tranche** (auto selon la fenêtre, ou 1 min / 5 min / 15 min / 30 min / 1 h, ou
   `off`) : les runs d'un même DAG démarrés dans la même tranche deviennent **une seule barre**
   `N×`, **rouge dès qu'un run a échoué**, et l'infobulle explique la fusion (nombre de runs,

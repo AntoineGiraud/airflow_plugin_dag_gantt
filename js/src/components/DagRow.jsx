@@ -34,7 +34,17 @@ export const DagRow = React.memo(function DagRow({
   const shownTags = (primaryShown && primaryTag ? [primaryTag] : []).concat(secondary).slice(0, 2);
 
   return (
-    <Flex borderBottom="1px solid" borderColor="border.subtle" alignItems="center" py={0}>
+    /* `bg.emphasized` au survol : « je ne sais pas trop quelle barre est qui ». Volontairement un
+       pseudo-état CSS et **pas** un `useState` de la ligne survolée : la souris balaie des dizaines de
+       lignes par seconde, un état React re-rendrait le conteneur et re-réconcilierait l'arbre complet
+       des barres à chaque franchissement de bord. */
+    <Flex
+      borderBottom="1px solid"
+      borderColor="border.subtle"
+      alignItems="center"
+      py={0}
+      _hover={{ bg: 'bg.emphasized' }}
+    >
       <Box width={`${LABEL_WIDTH}px`} flexShrink={0} px={2} display="flex" alignItems="center" gap={1} overflow="hidden" height={`${height}px`}>
         {/* Le nom du DAG est le seul lien systématique de la ligne. */}
         <a
