@@ -101,6 +101,14 @@ export const UTC_LINE_COLOR = 'fg';
 export const MARK_LINE_HEIGHT = '5px';
 
 /**
+ * Gris des traits verticaux de l'axe, dans le bandeau **et** dans les lignes de DAG :
+ * `border.emphasized` = gray.300 en clair / gray.700 en sombre (tokens vérifiés dans le bundle de
+ * l'hôte). Le palier du dessous (`border.subtle`, gray.50) était la cause du « je ne vois pas les
+ * traits des 4 h » : sur un fond `bg.panel` blanc, il n'existe pas.
+ */
+export const GRID_LINE_COLOR = 'border.emphasized';
+
+/**
  * Comment un run a été déclenché, en un regard dans l'infobulle : icône + mot.
  *
  * Les clés sont les valeurs de `DagRunType` côté Airflow (`run_type` de `/api/runs`) ; les deux types

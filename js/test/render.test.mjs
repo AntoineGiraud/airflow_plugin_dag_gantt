@@ -426,6 +426,28 @@ hover(bars(off)[0]);
 await until(() => off.querySelectorAll('[data-tip]').length > 0, 'le tooltip suit le survol de l’autre vue')
 assert.equal(off.querySelectorAll('[data-tip]').length, 1, 'toujours un seul tooltip par vue');
 
+/* ------------------------------- 2bis. grille verticale et tags cliquables ------------------------------- */
+
+/* Journée calendaire (24 h) : les graduations tombent toutes les 2 h sur des heures paires, donc
+   aucun cran de 4 h ne leur échappe — la grille du corps ne porte que des traits continus. */
+const gridAuto = auto.querySelectorAll('[data-gk-grid]');
+assert.ok(gridAuto.length >= 13, `les graduations doivent traverser les lignes, obtenu ${gridAuto.length}`);
+
+/* Journée à 19 h, fenêtre complète : les graduations tombent sur des heures impaires et les six
+   crans de 4 h locaux (20 h la veille, 00, 04, 08, 12, 16 h) ont chacun leur trait. C'est LE point
+   qui manquait à l'utilisateur (« je ne vois pas les barres verticales aux 4 h ») : avant, ces traits
+   vivaient dans le seul bandeau d'échelle, haut de 30 px. */
+const evening = await mount('?date=2026-11-10&zoom=0&bin=15m', { dayEnd: '19' });
+assert.equal(
+  evening.querySelectorAll('[data-gk-grid="mark"]').length,
+  6,
+  'les six crans de 4 h locaux sont dessinés dans le corps'
+);
+assert.ok(
+  evening.querySelectorAll('[data-gk-grid="tick"]').length >= 6,
+  'les graduations étiquetées sont dessinées elles aussi'
+);
+
 /* ------------------------------- 3. liens et navigation déléguée ------------------------------- */
 
 // Avec bin=off, **tout** est cliquable (un run par barre) : le lien d'un run reste sa grille.

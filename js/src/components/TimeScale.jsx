@@ -1,6 +1,6 @@
 import React from 'react';
 import { RunningNowLine } from './RunningNowLine';
-import { LABEL_WIDTH, MARK_LINE_HEIGHT, UTC_LINE_COLOR, UTC_LINE_WIDTH } from '../lib/constants';
+import { LABEL_WIDTH, GRID_LINE_COLOR, MARK_LINE_HEIGHT, UTC_LINE_COLOR, UTC_LINE_WIDTH } from '../lib/constants';
 import { Box, Flex, Text } from '../lib/host';
 
 /* Echelle de temps : graduations + repères fixes + ligne « maintenant ».
@@ -8,11 +8,13 @@ import { Box, Flex, Text } from '../lib/host';
    via useChartWidth) : c'est ici qu'il est posé, puisque c'est cette zone qui sert de
    référence aux pourcentages des barres.
 
-   Trois familles de traits, et c'est voulu qu'elles ne se ressemblent pas :
+   Trois familles de traits, et c'est voulu qu'elles ne se ressemblent pas. Ce bandeau n'en montre
+   que la tête : `ticks` et `marks` se prolongent dans les lignes de DAG via `GridGuides`, à la même
+   couleur et à la même position.
 
    - `ticks` : la grille **étiquetée**, alignée sur la borne de journée (`buildTicks`) ;
-   - `marks` : crans de 4 h sur minuit **local**, en simple encoche haute (`buildMarks`) — des
-     repères, pas une deuxième grille ;
+   - `marks` : crans de 4 h sur minuit **local** (`buildMarks`) — ici une encoche haute de 5 px, un
+     trait pointillé dans le corps ;
    - `utc` : minuit **UTC** tombant dans la fenêtre, en `2px fg` et **libellé**. Une ligne 2 px sans
      étiquette serait prise pour la ligne « maintenant » (déjà 2 px, en `running.solid`).
 
@@ -76,7 +78,7 @@ export const TimeScale = ({
           top={0}
           bottom={0}
           borderLeftWidth="1px"
-          borderColor="border.subtle"
+          borderColor={GRID_LINE_COLOR}
         >
           {t.label && (
             <Text fontSize="10px" color="fg.muted" pl={1} whiteSpace="nowrap">
@@ -93,7 +95,7 @@ export const TimeScale = ({
           top={0}
           height={MARK_LINE_HEIGHT}
           borderLeftWidth="1px"
-          borderColor="border.subtle"
+          borderColor={GRID_LINE_COLOR}
         >
           {m.label && (
             <Text fontSize="10px" color="fg.muted" pl={1} whiteSpace="nowrap" mt="16px">

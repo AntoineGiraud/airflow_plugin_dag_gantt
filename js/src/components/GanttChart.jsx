@@ -1,5 +1,6 @@
 import React from 'react';
 import { DagRow } from './DagRow';
+import { GridGuides } from './GridGuides';
 import { GroupHeader } from './GroupHeader';
 import { TimeScale, UtcGuides } from './TimeScale';
 import { LABEL_WIDTH, NO_ITEMS } from '../lib/constants';
@@ -21,7 +22,7 @@ import { RunningNowLine } from './RunningNowLine';
    recalcule plus rien tant que les runs, la fenêtre et l'ordre n'ont pas bougé. */
 
 /* Ligne de DAG : mêmes props dans les deux modes, seul le tag principal change de source. */
-const GanttRow = ({ row, primaryTag, groupTag, model }) => (
+const GanttRow = ({ row, primaryTag, groupTag, activeTag, onFilterTag, model }) => (
   <DagRow
     dagId={row.dagId}
     items={model.itemsByDag.get(row.dagId) || NO_ITEMS}
@@ -29,6 +30,8 @@ const GanttRow = ({ row, primaryTag, groupTag, model }) => (
     tags={row.tags}
     primaryTag={primaryTag}
     groupTag={groupTag}
+    activeTag={activeTag}
+    onFilterTag={onFilterTag}
     windowStart={model.windowStart}
     windowSpan={model.windowSpan}
     chartWidth={model.chartWidth}
@@ -39,7 +42,7 @@ const GanttRow = ({ row, primaryTag, groupTag, model }) => (
 
 /* Mode groupé : un en-tête par tag, et les lignes seulement si le groupe est déplié.
    Le tri choisi s'applique à l'intérieur du groupe (`buildGroups` s'en charge). */
-const GroupedRows = ({ groups, collapsed, onToggle, model }) => (
+const GroupedRows = ({ groups, collapsed, onToggle, activeTag, onFilterTag, model }) => (
   <>
     {groups.map((group) => (
       <Box key={group.key}>
@@ -47,22 +50,39 @@ const GroupedRows = ({ groups, collapsed, onToggle, model }) => (
           group={group}
           collapsed={collapsed.has(group.key)}
           onToggle={() => onToggle(group.key)}
+          activeTag={activeTag}
+          onFilterTag={onFilterTag}
         />
         {!collapsed.has(group.key) &&
-          group.rows.map((row) => <GanttRow key={row.dagId} row={row} groupTag={group.tag} model={model} />)}
+          group.rows.map((row) => (
+            <GanttRow
+              key={row.dagId}
+              row={row}
+              /* Le tag principal vient du groupe (`buildGroups` l'a posé sur la ligne) : sans lui, le
+                 badge de la ligne répéterait celui de l'en-tête — et depuis qu'un badge se clique, le
+                 même tag deux fois sur la même verticale invite à cliquer celui qui ne fait rien. */
+              primaryTag={row.primaryTag}
+              groupTag={group.tag}
+              activeTag={activeTag}
+              onFilterTag={onFilterTag}
+              model={model}
+            />
+          ))}
       </Box>
     ))}
   </>
 );
 
 /* Mode liste plate : le tag principal est calculé par ligne, il n'y a plus d'en-tête. */
-const FlatRows = ({ rows, stages, tagRank, model }) => (
+const FlatRows = ({ rows, stages, tagRank, activeTag, onFilterTag, model }) => (
   <>
     {rows.map((row) => (
       <GanttRow
         key={row.dagId}
         row={row}
         primaryTag={primaryTagOf(row.tags, stages, tagRank)}
+        activeTag={activeTag}
+        onFilterTag={onFilterTag}
         model={model}
       />
     ))}
@@ -78,6 +98,8 @@ export const GanttChart = React.memo(function GanttChart({
   onToggleGroup,
   stages,
   tagRank,
+  activeTag,
+  onFilterTag,
   itemsByDag,
   date,
   dayLabel,
@@ -125,10 +147,41 @@ export const GanttChart = React.memo(function GanttChart({
         windowStart={windowStart}
         windowSpan={windowSpan}
       />
+      {/* Grille verticale **derrière** les lignes de DAG : posée avant elles dans l'arbre, elle se
+          peint donc dessous (aucun `zIndex` à manipuler) et les barres restent lisibles — le trait
+          réapparaît dans les 3 px qui les séparent. `pointerEvents="none"` : elle ne prend jamais
+          ni le survol d'une barre ni le clic d'un tag.
+
+          Décalée de `LABEL_WIDTH` : la zone de temps commence là, et c'est en pourcentage de cette
+          zone que graduations, crans et barres sont posés. */}
+      <Box
+        position="absolute"
+        top={0}
+        bottom={0}
+        left={`${LABEL_WIDTH}px`}
+        right={0}
+        pointerEvents="none"
+      >
+        <GridGuides ticks={ticks} marks={marks} />
+      </Box>
       {grouped ? (
-        <GroupedRows groups={groups} collapsed={collapsed} onToggle={onToggleGroup} model={model} />
+        <GroupedRows
+          groups={groups}
+          collapsed={collapsed}
+          onToggle={onToggleGroup}
+          activeTag={activeTag}
+          onFilterTag={onFilterTag}
+          model={model}
+        />
       ) : (
-        <FlatRows rows={rows} stages={stages} tagRank={tagRank} model={model} />
+        <FlatRows
+          rows={rows}
+          stages={stages}
+          tagRank={tagRank}
+          activeTag={activeTag}
+          onFilterTag={onFilterTag}
+          model={model}
+        />
       )}
       {/* Repères verticaux **sur les lignes de DAG**, au-dessus d'elles : `00h UTC` et « maintenant »
           ne doivent pas s'arrêter au bandeau du haut, sinon on ne peut pas suivre la frontière d'un

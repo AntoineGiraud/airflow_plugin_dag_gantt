@@ -21,6 +21,11 @@ exactement la même image de la plateforme.
 - **Une ligne `00h UTC` traverse le graphique** : la frontière du jour universel, celle contre
   laquelle on compare les heures `run_after` d'Airflow, reste trouvable à l'œil quelle que soit la
   borne choisie ;
+- **Une grille verticale traverse tout le corps du graphique** : les graduations de l'échelle du haut
+  descendent en trait continu jusqu'à la dernière ligne, les heures rondes (0, 4, 8, 12, 16, 20 h
+  locales) en pointillé. Une barre de 20 minutes ne se date plus à l'estime, et la grille se met à
+  l'heure de la fenêtre affichée quand on zoome. `border.emphasized` (token du thème, §2.3) sous un
+  calque `pointer-events: none` : elle ne dérobe ni clic ni survol ;
 - **Une ligne par DAG**, une barre par **tranche de temps**, positionnée et dimensionnée en temps
   réel ;
 - **Runs agrégés par tranche** (auto selon la fenêtre, ou 1 min / 5 min / 15 min / 30 min / 1 h, ou
@@ -188,8 +193,11 @@ Reste le repère **`00h UTC`** : avec une borne locale, la frontière du jour un
 contre laquelle on compare les `run_after` de la base — n'est plus au bord de l'écran. Elle est
 dessinée en `2px` de `fg` (token du thème, jamais un hex : §2.3), **étiquetée**, et traverse les
 lignes de DAG sous un calque `pointer-events: none` — elle ne dérobe donc ni le clic ni le survol
-d'une barre. En face, des crans de 4 h alignés sur minuit local, en simple encoche, sautés quand une
-graduation étiquetée occupe déjà la place.
+d'une barre. En face, les crans de 4 h alignés sur minuit local ne sont plus de simples encoches : ils
+traversent le corps du graphique **en pointillé**, pendant que les graduations de l'échelle — elles,
+descendues **en trait continu** — suivent la fenêtre affichée. Deux familles, deux usages : « où est
+midi ? » se lit sur les pointillés quelle que soit la borne, « à quelle heure finit cette barre ? » se
+descend depuis l'étiquette du haut.
 
 ---
 
@@ -314,8 +322,9 @@ js/                               sources React (webpack + bun, externals global
                                    `useChartWidth` (ResizeObserver), `useHoverTip` (tooltip
                                    délégué), `useUrlSync` (URL partageable), `useRibbon` (onglets)
   src/components/                 rendu : `GanttChart` (chargement / vide / gantt groupé ou à plat,
-                                   + le calque des repères verticaux sur les lignes),
-                                   `Bar`, `DagRow`, `GroupHeader`, `TimeScale`, `RunningNowLine`,
+                                   + le calque `pointer-events: none` des repères verticaux),
+                                   `GridGuides` (les traits de grille), `Bar`, `DagRow`, `GroupHeader`,
+                                   `TimeScale`, `RunningNowLine`,
                                    `StateLegend`, `HoverTip`, `Select`, `ControlRibbon`
   src/DagGanttWidget.jsx          le **conteneur** : état de la vue, `useMemo` de dérivation,
                                    assemblage (l'état vit là, les composants reçoivent des props)
@@ -358,7 +367,8 @@ Côté JS, deux étages, parce qu'ils ne prouvent pas la même chose :
 - **`bun run test:dom`** — `js/test/render.test.mjs` monte **le vrai composant** dans un DOM
   (happy-dom, seule dév-dependance ajoutée pour ça ; la wheel ne change pas) sur **1127 runs** et
   compte ce qui est rendu : `bin=off` → 1127 barres, buckets 5 min → **170**, auto → **30**, un seul
-  tooltip, et des liens sur le nom du DAG, les runs uniques et les buckets (journée, sans état). Les externals de
+  tooltip, des liens sur le nom du DAG, les runs uniques et les buckets (journée, sans état) et les
+  **traits de grille** qui traversent le corps (continus + pointillés). Les externals de
   production (`@chakra-ui/react`, `react-router-dom`) y sont stubbés comme l'hôte les fournit, et le
   test **échoue sur le moindre avertissement React** — une clé dupliquée ne doit pas survivre behind
   un rendu « qui s'affiche quand même ». Il vérifie aussi le **contrat de bout en bout** de la journée
