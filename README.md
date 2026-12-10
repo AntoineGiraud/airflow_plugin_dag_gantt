@@ -25,9 +25,15 @@ exactement la même image de la plateforme.
   réel ;
 - **Runs agrégés par tranche** (auto selon la fenêtre, ou 1 min / 5 min / 15 min / 30 min / 1 h, ou
   `off`) : les runs d'un même DAG démarrés dans la même tranche deviennent **une seule barre**
-  `N×`, **rouge dès qu'un run a échoué**, détail complet au survol (compte, bornes, durée,
-  répartition par état, 5 runs). Une journée à 1 000+ runs passe de ~1 300 barres et tooltips à
+  `N×`, **rouge dès qu'un run a échoué**, et l'infobulle explique la fusion (nombre de runs,
+  répartition par état). Une journée à 1 000+ runs passe de ~1 300 barres et tooltips à
   quelques centaines de barres et **un** tooltip — `?bin=off` rouvre la vue détaillée ;
+- **Infobulle en quatre lignes** : le **nom du DAG en gras**, le mode de déclenchement (⏰ programmé ·
+  ▶️ à la main · 🤖 asset · ⏳ backfill, avec les compteurs quand un bucket en mélange), l'heure de
+  départ **avec la date**, et la durée **tronquée** à la minute inférieure — `⏱️ 41 min` pour 41 min
+  41 s, et jamais `60 min` pour 59 min 59 s : une durée ne s'annonce pas plus longue qu'elle n'est.
+  Plus de `run_id` ni de liste des runs du bucket : ce qui s'y trouvait se lit sur la page native que
+  la barre ouvre déjà ;
 - **Journée complète, sans plafond API** : `/api/runs` renvoie **tous** les runs du jour, la densité
   est absorbée par l'agrégation, pas par une troncature ;
 - **DAGs groupés par tag principal** (détection auto du tag le plus fréquent, ou liste d'étapes
@@ -232,7 +238,9 @@ Deux moitiés, deux vitesses — c'est ça qui structure le dev (chiffres mesur�
 **`./dev.sh seed` — de quoi voir quelque chose.** Trois DAGs de démo ne montrent rien : la valeur de
 la vue est la densité. Le script (`tools/seed_gantt_demo.py`) écrit ~100 DAGs et ~480 runs par jour
 sur quatorze jours — 6 600 lignes en ~7 s, déterministes (aucun `random`), avec ~10 % d'échecs, des
-barres qui chevauchent minuit, et une dizaine de `running` sur la journée en cours. Les noms sont
+barres qui chevauchent minuit, et une dizaine de `running` sur la journée en cours. Les modes de
+déclenchement sont mélangés (~85 % programmés, ~10 % à la main, ~5 % par asset) et le `run_id` porte le
+même préfixe que le mode — sinon l'infobulle n'afficherait que des ⏰. Les noms sont
 inventés (`gantt_collecte_capteurs`, `gantt_edl_par_004`, `gantt_spark_meteo`…) et **un DAG sans
 fichier derrière** : le Gantt les affiche, la page native d'un DAG de démo répond 404. Le tag est
 l'étape du pipeline (`collecte`, `normalisation`, `ingestion`, `spark`, `edl`, `enrich`, `monitoring`).
@@ -329,17 +337,20 @@ AIRFLOW_HOME=$PWD/.airflow-home .venv/bin/pytest -q -rs tests    # → 12 passed
 
 Côté JS, deux étages, parce qu'ils ne prouvent pas la même chose :
 
-- **`bun run test`** — quatre fichiers sur `js/src/lib/`, la partie du front testable **sans
+- **`bun run test`** — cinq fichiers sur `js/src/lib/`, la partie du front testable **sans
   navigateur ni React** (zéro dépendance ; `node js/test/xxx.test.mjs` marche aussi, Node ≥ 23
   détecte l'ESM du `.js`, à un avertissement `package.json#type` près) :
-  `aggregation.test.mjs` (41 tests : ce qui est fusionné, la couleur d'un bucket, ses bornes,
+  `aggregation.test.mjs` (43 tests : ce qui est fusionné, la couleur d'un bucket, ses bornes,
   son lien — donc le **lien d'une journée à borne décalée**, qui doit pointer sur la fenêtre réellement
   affichée — et la géométrie d'une barre), `time.test.mjs` (formats, fenêtre auto/journée, plancher de
   3 h, graduations alignées sur les heures rondes, et tout ce qui touche à la **journée à borne** :
   `dayWindow` à minuit et à 19 h, contiguïté de deux pages, jours de 23 et 25 h, `utcMidnights`,
   dédoublonnage des crans de 4 h), `grouping.test.mjs` (tag principal, étapes prioritaires, « autre »
-  en dernier), `view.test.mjs` (filtres, compteurs hors état, tri des lignes, granularité `auto`, runs
-  fusionnés dans la même tranche, aller/retour URL ⇄ vue **y compris `dayend`**).
+  en dernier), `tipText.test.mjs` (le contenu de l'infobulle : **13 tests** sur ce qui s'y dit et ce
+  qui ne s'y dit plus — un titre **séparé** (donc en gras), une durée tronquée jamais arrondie à la
+  hausse, des modes de déclenchement combinés, aucun `run_id`), `view.test.mjs` (filtres, compteurs
+  hors état, tri des lignes, granularité `auto`, runs fusionnés dans la même tranche, aller/retour
+  URL ⇄ vue **y compris `dayend`**).
 
   `time.test.mjs` **fixe `process.env.TZ = 'Europe/Paris'`** en première ligne. Un test de changement
   d'heure écrit sur le fuseau de la machine se tait en CI (les runners sont en UTC) : il passe, et ne

@@ -1,11 +1,15 @@
 import React from 'react';
 import { TIP_MAX_WIDTH } from '../lib/tipText';
-import { Box } from '../lib/host';
+import { Box, Text } from '../lib/host';
 
 /* ---------------------- Tooltip partagé de tout le Gantt ---------------------- */
 
+/* Le contenu vient de `tipContentFor` (`{title, meta, lines}`) : une ligne = un élément, donc le nom
+   du DAG peut être en **gras** — ce qu'une chaîne en `whiteSpace="pre-line"` ne savait pas faire.
+   `data-tip-title` : marqueur du titre pour les tests headless (`js/test/render.test.mjs`). */
 export const HoverTip = ({ tip }) => {
   if (!tip) return null;
+  const { title, meta, lines = [] } = tip.content;
   const vw = typeof window === 'undefined' ? 1280 : window.innerWidth;
   const half = TIP_MAX_WIDTH / 2;
   const left = Math.min(Math.max(tip.x, half + 4), Math.max(vw - half - 4, half + 4));
@@ -27,11 +31,16 @@ export const HoverTip = ({ tip }) => {
       py={1}
       fontSize="11px"
       lineHeight="1.4"
-      whiteSpace="pre-line"
       pointerEvents="none"
       boxShadow="md"
     >
-      {tip.text}
+      <Text as="span" data-tip-title="" fontWeight="bold" overflowWrap="anywhere">
+        {title}
+      </Text>
+      {meta && <Box>{meta}</Box>}
+      {lines.map((line) => (
+        <Box key={line}>{line}</Box>
+      ))}
     </Box>
   );
 };

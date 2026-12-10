@@ -20,7 +20,10 @@ import {
   currentWindowDate,
   dayWindow,
   fmtClock,
+  fmtDateTime,
+  fmtDayShort,
   fmtDuration,
+  fmtDurationRounded,
   fmtSpanShort,
   fmtTimeMs,
   parseDayEndHour,
@@ -173,6 +176,24 @@ assert.equal(fmtDuration(65_000), '1m 5s', 'minutes + secondes');
 assert.equal(fmtDuration(2 * H + 30 * M), '2h 30m');
 assert.equal(fmtDuration(-1), '—', 'durée négative = tiret, pas « -1s »');
 assert.equal(fmtDuration(Number.NaN), '—', 'durée non finie = tiret');
+
+// fmtDurationRounded = ce que dit l'infobulle : une seule unité, **tronquée**, jamais « 41m 41s ».
+assert.equal(fmtDurationRounded(0), '0 s');
+assert.equal(fmtDurationRounded(32_000), '32 s', 'sous la minute, en secondes');
+assert.equal(fmtDurationRounded(61_000), '1 min', 'à peine plus d\'une minute = 1 min');
+assert.equal(fmtDurationRounded(41 * M + 41_000), '41 min', 'une durée écoulée ne s\'arrondit pas à la hausse');
+assert.equal(fmtDurationRounded(59 * M + 59_000), '59 min', 'et ne devient jamais « 60 min »');
+assert.equal(fmtDurationRounded(3_599_000), '59 min', 'une heure moins deux secondes reste 59 min');
+assert.equal(fmtDurationRounded(2 * H + 30 * M), '2 h 30', 'au-delà de l\'heure, heures + minutes');
+assert.equal(fmtDurationRounded(2 * H + 59 * M + 59_000), '2 h 59', 'les minutes de reste se tronquent aussi');
+assert.equal(fmtDurationRounded(2 * H), '2 h', 'pas de « 2 h 00 »');
+assert.equal(fmtDurationRounded(-1), '—', 'durée négative = tiret');
+assert.equal(fmtDurationRounded(Number.NaN), '—', 'durée non finie = tiret');
+
+// fmtDateTime = date + heure : la fenêtre par défaut (19 h → 19 h) chevauche deux calendaires, une
+// heure seule ne dirait pas de quel jour est le run. Locale, donc comparée à ses deux moitiés.
+assert.equal(fmtDateTime(DAY_START), `${fmtDayShort(DAY_START)} ${fmtTimeMs(DAY_START)}`);
+assert.equal(fmtDateTime(Number.NaN), '—', 'instant non fini = tiret');
 
 // fmtSpanShort = **une seule** unité, arrondie : c'est ce que lit la puce de fenêtre.
 assert.equal(fmtSpanShort(9 * H), '9 h');

@@ -44,9 +44,20 @@ from airflow.utils.session import create_session
 from airflow.utils.types import DagRunType
 from sqlalchemy import delete, func, insert, select
 
-#: Type de run écrit partout : la colonne est un simple VARCHAR(50) et `scheduled` est ce que la
-#: base met elle-même — le Gantt ne le filtre pas, mais les liens natifs, si.
+#: Mode de déclenchement par défaut : la colonne est un simple VARCHAR(50) et `scheduled` est ce que
+#: la base met elle-même. Le Gantt ne le filtre pas, mais le préfixe du `run_id` et les liens
+#: natifs, si.
 RUN_TYPE = DagRunType.SCHEDULED.value
+
+#: Modes réellement écrits pour les runs de la journée : ~85 % programmés, 10 % à la main, 5 % par
+#: asset. L'infobulle du Gantt résume le déclenchement (⏰ / ▶️ / 🤖) : un échantillon 100 %
+#: programmé ne montrerait jamais les deux autres icônes, ni le récap « ⏰ programmé ×11 · ▶️ à la
+#: main ×1 » d'une barre agrégée qui mélange les deux.
+RUN_TYPE_MIX: tuple[tuple[str, int], ...] = (
+    (DagRunType.SCHEDULED.value, 850),
+    (DagRunType.MANUAL.value, 100),
+    (DagRunType.ASSET_TRIGGERED.value, 50),
+)
 
 #: Marqueur de tout ce que ce script écrit : les noms de DAGs portent ce préfixe. `--purge` ne
 #: touche **que** ces dag_id — la liste vient de FAMILIES, jamais d'un tag.
@@ -280,6 +291,20 @@ def _rand(*keys: object) -> int:
     return zlib.crc32("|".join(str(k) for k in keys).encode()) % 1000
 
 
+def _run_type(dag_id: str, stamp: datetime) -> str:
+    """Mode de déclenchement d'un run, **déterministe** comme tout le reste du script.
+
+    Le `run_id` doit porter le même préfixe (`Airflow` construit `<run_type>__<suffixe>` et son
+    `DagRunType.from_run_id()` le relit) : tirer l'un sans l'autre écrirait des runs incohérents.
+    """
+    roll = _rand(dag_id, stamp.isoformat(), "run_type")
+    for run_type, weight in RUN_TYPE_MIX:
+        if roll < weight:
+            return run_type
+        roll -= weight
+    return RUN_TYPE_MIX[0][0]
+
+
 #: dag_id -> famille, construit une fois. Une recherche par préfixe ne distingue pas deux familles
 #: qui partagent un segment d'identité (la collecte quotidienne et la collecte toutes les 2 h) ;
 #: une table, elle, ne devine rien — et une confusion silencieuse coûtait la moitié des runs.
@@ -353,11 +378,12 @@ def _runs_of_day(dag_id: str, day: datetime, now: datetime) -> list[dict]:
         state = "failed" if failed else "success"
         if end > now:  # la journée en cours : ce qui n'a pas encore eu le temps de finir
             state, end = "running", None
+        run_type = _run_type(dag_id, stamp)
         out.append(
             {
                 "dag_id": dag_id,
-                "run_id": f"scheduled__{stamp.strftime('%Y-%m-%dT%H:%M:%S+00:00')}",
-                "run_type": RUN_TYPE,
+                "run_id": f"{run_type}__{stamp.strftime('%Y-%m-%dT%H:%M:%S+00:00')}",
+                "run_type": run_type,
                 "logical_date": stamp,
                 "run_after": stamp,
                 "start_date": stamp,
@@ -514,6 +540,8 @@ def report(now: datetime) -> None:
                 func.count(),
                 func.count().filter(DagRun.state == "failed"),
                 func.count().filter(DagRun.state == "running"),
+                func.count().filter(DagRun.run_type == DagRunType.MANUAL.value),
+                func.count().filter(DagRun.run_type == DagRunType.ASSET_TRIGGERED.value),
                 func.min(DagRun.start_date),
                 func.max(DagRun.start_date),
             )
@@ -525,9 +553,12 @@ def report(now: datetime) -> None:
             select(func.count()).select_from(DagModel).where(DagModel.dag_id.in_(ids))
         ).scalar()
     print(f"{dags} DAGs d'échantillon, {len(rows)} journées :")
-    for day, total, failed, running, first, last in rows:
+    for day, total, failed, running, manual, asset, first, last in rows:
+        # Les deux dernières colonnes sont ce que l'infobulle affiche comme récap du déclenchement
+        # (▶️ / 🤖) : sans elles, un seed 100 % programmé passerait inapercu.
         print(
             f"  {day}  {total:>5} runs  {failed:>4} failed  {running:>3} running"
+            f"  {manual:>4} manual  {asset:>4} asset"
             f"  [{first:%H:%M} → {last:%H:%M}]"
         )
 

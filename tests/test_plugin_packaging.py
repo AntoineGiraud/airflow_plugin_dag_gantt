@@ -152,6 +152,23 @@ def test_api_runs_contract():
     assert payload["date"] == "2026-11-09"
     assert isinstance(payload["runs"], list)
 
+    # Contrat d'**un run** : le Gantt dessine, filtre et résume à partir de ces seules clés. La
+    # liste peut être vide (métadatabase neuve) — ce qu'on vérifie ici est la forme, pas le contenu.
+    for run in payload["runs"]:
+        assert {
+            "dag_id",
+            "run_id",
+            "state",
+            "run_type",
+            "start",
+            "end",
+            "logical_date",
+            "tags",
+        } <= set(run), f"clés manquantes sur un run : {sorted(run)}"
+        # `run_type` est un `str`-Enum côté Airflow : l'infobulle en fait une Map lookup, il lui
+        # faut une chaîne nue (`scheduled`, `manual`, `asset_triggered`…), pas une repr d'enum.
+        assert run["run_type"] is None or isinstance(run["run_type"], str)
+
     bad = client.get("/api/runs", params={"date": "11/09/2026"})
     assert bad.status_code == 422
 

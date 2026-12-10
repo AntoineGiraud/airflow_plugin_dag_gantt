@@ -154,6 +154,25 @@ export const fmtTimeMs = (ms) =>
 
 export const fmtTime = (iso) => fmtTimeMs(Date.parse(iso));
 
+/**
+ * Durée **arrondie à la minute**, lisible d'un coup d'œil : `32 s`, `41 min`, `1 h 05`.
+ *
+ * Volontairement distincte de `fmtDuration` (à la seconde) : celle-ci équipe les infobulles, l'autre
+ * reste dans les barres où la place compte plus que la précision de lecture.
+ *
+ * Les unités sont **tronquées**, jamais arrondies à la hausse : une durée écoulée de 41 m 41 s se lit
+ * « 41 min » et non « 42 min » — promettre 42 minutes à un run qui en a pris 41 serait un mensonge,
+ * et c'est exactement ce qu'un `Math.round` installait ici.
+ */
+export const fmtDurationRounded = (ms) => {
+  if (!Number.isFinite(ms) || ms < 0) return '—';
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return `${Math.floor(ms / 1000)} s`;
+  if (minutes < 60) return `${minutes} min`;
+  const rest = minutes % 60;
+  return rest ? `${Math.floor(minutes / 60)} h ${pad2(rest)}` : `${Math.floor(minutes / 60)} h`;
+};
+
 export const fmtDuration = (ms) => {
   if (!Number.isFinite(ms) || ms < 0) return '—';
   const s = Math.round(ms / 1000);
@@ -169,6 +188,15 @@ export const fmtClock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-d
 // sur une vue qui s'affiche en MM/DD. Utilisé pour rappeler les bornes réelles d'une journée
 // à borne décalée.
 export const fmtDayShort = (ms) => new Date(ms).toLocaleDateString([], { day: '2-digit', month: 'short' });
+
+/**
+ * Date **et** heure d'un instant pour les infobulles : `08 déc. 02:58:02`.
+ *
+ * La date n'est pas un ornement : la journée par défaut court de 19 h à 19 h, donc une fenêtre en
+ * chevauche deux calendaires — une heure seule ne dirait pas de quel jour est le run.
+ */
+export const fmtDateTime = (ms) =>
+  Number.isFinite(ms) ? `${fmtDayShort(ms)} ${fmtTimeMs(ms)}` : '—';
 
 // Étendue de la fenêtre en deux caractères pour la puce : « 9 h », « 45 min », « 24 h ».
 export const fmtSpanShort = (ms) => {

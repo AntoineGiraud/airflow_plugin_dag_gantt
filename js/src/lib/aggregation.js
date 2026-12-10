@@ -93,6 +93,33 @@ const parseMs = (iso) => {
 
 const uniqKey = (runs) => `${runs[0].dag_id}:${runs[0].run_id}`;
 
+/**
+ * Mode de déclenchement d'un run : `scheduled`, `manual`, `asset_triggered`…
+ *
+ * La source est le champ `run_type` de l'API (`/api/runs`). Le préfixe du `run_id` ne sert que de
+ * **filet** : Airflow construit bien `<run_type>__<suffixe>`, mais ce n'est pas un contrat — un
+ * bundle neuf face à un vieux paquet doit quand même savoir afficher ⏰ ou ▶️. Un type inconnu
+ * reste une chaîne telle quelle : c'est `RUN_TYPE_ICONS` qui décide de le nommer ou de se taire.
+ */
+export const runTypeOf = (run) => {
+  if (!run) return '';
+  const declared = run.run_type == null ? '' : String(run.run_type).trim();
+  if (declared) return declared;
+  const [prefix] = String(run.run_id || '').split('__');
+  // Un `run_id` libre (`ls_2026-11-10`) n'est pas un type de run : sans `__`, on ne devine rien.
+  return String(run.run_id || '').includes('__') ? prefix : '';
+};
+
+/** Types de déclenchement présents dans un lot de runs, comptés (`{scheduled: 3, manual: 1}`). */
+const runTypesOf = (runs) => {
+  const out = {};
+  runs.forEach((run) => {
+    const type = runTypeOf(run);
+    if (type) out[type] = (out[type] || 0) + 1;
+  });
+  return out;
+};
+
 /** Item « un run » : rendu identique à l'ancien GanttBar, avec ses bornes pré-calculées. */
 const runItem = (run, nowMs) => {
   const startMs = parseMs(run.start);
@@ -104,6 +131,7 @@ const runItem = (run, nowMs) => {
     dagId: run.dag_id,
     state,
     states: { [state]: 1 },
+    runTypes: runTypesOf([run]),
     count: 1,
     startMs,
     // running / queued : étiré jusqu'à `nowMs` (le tick gelé à la minute)
@@ -138,6 +166,7 @@ const bucketItem = (runs, binKey, nowMs) => {
     dagId: runs[0].dag_id,
     state: worstState(states),
     states,
+    runTypes: runTypesOf(runs),
     count: runs.length,
     startMs,
     endMs,

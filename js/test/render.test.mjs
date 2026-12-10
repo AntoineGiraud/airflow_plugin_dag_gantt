@@ -177,11 +177,16 @@ const runs = [];
 for (let i = 0; i < RUN_COUNT; i += 1) {
   const start = DAY_START + Math.round((9 * 3600 + i * STEP_S) * 1000); // 09:00 -> ~23:00
   const state = i % 17 === 0 ? 'failed' : i % 40 === 3 ? 'running' : 'success';
+  // Deux modes de déclenchement melanges : c'est ce qui fait apparaitre le recap
+  // « ⏰ programmé ×N · ▶️ à la main ×M » d'un bucket, et ce qui prouve que le champ `run_type`
+  // de l'API est bien ce que lit l'infobulle (et non le seul préfixe du run_id).
+  const run_type = i % 40 === 5 ? 'asset_triggered' : 'manual';
   runs.push({
     dag_id: 'ALIVE',
     // run_id unique (contrainte Airflow (dag_id, run_id)) : un doublon ferait une clé
     // React dupliquée — et le filet à avertissements plus bas la dénoncerait.
-    run_id: `manual__2026-11-10T${String(i).padStart(5, '0')}+00:00`,
+    run_id: `${run_type}__2026-11-10T${String(i).padStart(5, '0')}+00:00`,
+    run_type,
     state,
     start: new Date(start).toISOString(),
     end: state === 'running' ? null : new Date(start + 45_000).toISOString(),
@@ -192,6 +197,7 @@ for (let i = 0; i < RUN_COUNT; i += 1) {
 runs.push({
   dag_id: 'spark_nightly',
   run_id: 'scheduled__2026-11-10T02:00:00+00:00',
+  run_type: 'scheduled',
   state: 'success',
   start: new Date(DAY_START + 2 * 3600_000).toISOString(),
   end: new Date(DAY_START + 2 * 3600_000 + 900_000).toISOString(),
@@ -390,17 +396,30 @@ assert.deepEqual(
   '« Dernier run » garde son sens décroissant : les deux critères sont donc bien différents'
 );
 
-/* ------------------------------- 2. tooltip unique ------------------------------- */
+/* ------------------------------- 2. tooltip unique, contenu structuré ------------------------------- */
 
 hover(bars(auto)[3]);
 await until(() => auto.querySelectorAll('[data-tip]').length > 0, 'le tooltip partagé')
 const tips = auto.querySelectorAll('[data-tip]');
 assert.equal(tips.length, 1, `un seul tooltip partagé, obtenu ${tips.length}`);
+// Le nom du DAG est un élément **propre**, plus un morceau d'une chaîne plate : c'est ce qui permet de
+// le rendre en gras. Le stub Chakra ne propagate pas les props de style, donc ce test vérifie la
+// **structure** (le marqueur `data-tip-title`) ; `tipText.test.mjs` vérifie ce que le titre contient.
+const tipTitle = tips[0].querySelector('[data-tip-title]');
+assert.ok(tipTitle, 'le titre du tooltip doit être son propre élément pour pouvoir être en gras');
+assert.equal(tipTitle.textContent, 'ALIVE', 'titre = nom du DAG');
 const tipText = tips[0].textContent;
-assert.match(tipText, /ALIVE · \d+ runs · \d/, `contenu inattendu : ${tipText.slice(0, 60)}`);
+assert.match(tipText, /\d+ runs/, 'le compteur de runs fusionnés reste');
 assert.match(tipText, /success \d+ .*failed \d+|failed \d+/, 'répartition par état absente');
-assert.match(tipText, /\n {2}manual__/, 'liste de runs absente du tooltip');
-assert.match(tipText, /… \+\d+ autres/, 'la troncature à 5 runs doit être annoncée');
+assert.match(tipText, /⏱️ \d+ (s|min|h)/, 'durée précédée de ⏱️ et dans une seule unité attendue');
+// L'unité n'est pas épinglée ici : le jeu de données contient des runs `running` qui n'ont pas de
+// fin, donc étirés jusqu'à l'heure réelle de l'exécution — la durée de ce bucket-là dépend de
+// l'horloge du poste. `tipText.test.mjs` épingle « ⏱️ 41 min » et ses cas bornes, sans horloge.
+assert.match(tipText, /⏰|▶️|🤖/, 'le mode de déclenchement doit être résumé');
+// Ce qui ne doit **plus** se dire : l'identifiant du run (la barre reste le lien vers sa grille) et la
+// liste des runs fusionnés.
+assert.doesNotMatch(tipText, /__2026-/, `le run_id est revenu dans la bulle : ${tipText.slice(0, 80)}`);
+assert.doesNotMatch(tipText, /autres/, 'la liste tronquée de runs ne revient pas');
 
 // Survol d'une barre de l'autre vue : toujours un seul tooltip, dans ce contenant.
 hover(bars(off)[0]);

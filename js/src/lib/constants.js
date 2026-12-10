@@ -100,5 +100,25 @@ export const UTC_LINE_WIDTH = '1px';
 export const UTC_LINE_COLOR = 'fg';
 export const MARK_LINE_HEIGHT = '5px';
 
+/**
+ * Comment un run a été déclenché, en un regard dans l'infobulle : icône + mot.
+ *
+ * Les clés sont les valeurs de `DagRunType` côté Airflow (`run_type` de `/api/runs`) ; les deux types
+ * d'assets partagent 🤖 parce que l'utilisateur n'a pas à distinguer une matérialisation d'un
+ * déclenchement. Un type **absent de cette Map n'affiche aucune ligne** : mieux vaut rien qu'un
+ * point d'interrogation inventé, et ça laisse la main à l'hôte quand il ajoutera un mode.
+ */
+export const RUN_TYPE_LABELS = new Map([
+  ['scheduled', '⏰ programmé'],
+  ['manual', '▶️ à la main'],
+  ['asset_triggered', '🤖 asset'],
+  ['asset_materialization', '🤖 asset'],
+  ['operator_triggered', '🖱️ opérateur'],
+  ['backfill', '⏳ backfill'],
+]);
+
+/** Libellé d'un mode de déclenchement, vide si on ne le connaît pas (donc pas de ligne). */
+export const runTypeLabel = (type) => RUN_TYPE_LABELS.get(type) ?? '';
+
 
 export const NBSP = '\u00a0';

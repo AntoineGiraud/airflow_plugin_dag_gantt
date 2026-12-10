@@ -21,6 +21,7 @@ import {
   binLabel,
   packLanes,
   parseBin,
+  runTypeOf,
   worstState,
 } from '../src/lib/aggregation.js';
 
@@ -158,6 +159,31 @@ it('bucketize : rouge des qu un run a echoue, etats comptes', () => {
   assert.deepEqual(item.states, { success: 2, failed: 1 });
   assert.equal(item.state, 'failed');
   assert.equal(item.running, false);
+});
+
+it('runTypeOf : le champ run_type d\'abord, le prefixe du run_id en filet', () => {
+  assert.equal(runTypeOf({ run_type: 'asset_triggered', run_id: 'manual__x' }), 'asset_triggered', 'le champ déclaré gagne');
+  assert.equal(runTypeOf({ run_id: 'scheduled__2026-11-10T02:00:00+00:00' }), 'scheduled', 'vieux paquet d\'API : le préfixe dépanne');
+  assert.equal(runTypeOf({ run_id: 'ls_2026-11-10' }), '', 'un run_id libre n\'est pas un type de run');
+  assert.equal(runTypeOf(null), '', 'pas de run, pas de type');
+  assert.equal(runTypeOf({ run_type: '  manual  ' }), 'manual', 'une valeur encadrée de vides reste lisible');
+});
+
+it('bucketize : runTypes compte les déclenchements, pour le récap de l\'infobulle', () => {
+  const mixed = [
+    { ...run(1, at('14:01'), at('14:02')), run_type: 'scheduled' },
+    { ...run(2, at('14:02'), at('14:03')), run_type: 'manual' },
+    { ...run(3, at('14:03'), at('14:04')), run_type: 'scheduled' },
+  ];
+  const [bucket] = bucketize(mixed, DAY_START, 15 * MIN, NOW);
+  assert.equal(bucket.kind, 'bucket');
+  assert.deepEqual(bucket.runTypes, { scheduled: 2, manual: 1 });
+
+  const [solo] = bucketize([{ ...run(4, at('15:00'), at('15:05')), run_id: 'manual__x' }], DAY_START, 5 * MIN, NOW);
+  assert.deepEqual(solo.runTypes, { manual: 1 }, 'un run isolé porte son type, sinon ⏱️ sans récap');
+
+  const [untyped] = bucketize([run(5, at('16:00'), at('16:05'))], DAY_START, 5 * MIN, NOW);
+  assert.deepEqual(untyped.runTypes, {}, 'aucun type connu = aucune ligne de récap, pas un « undefined »');
 });
 
 it('bucketize : un bucket avec un run en cours etire la barre a maintenant', () => {

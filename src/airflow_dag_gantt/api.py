@@ -101,6 +101,15 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
+def _text(value: object | None) -> str | None:
+    """`run_type` en chaîne nue : la colonne est un `str`-`Enum` (`DagRunType`).
+
+    Sans ce passage, FastAPI sérialiserait quand même la valeur (l'enum hérite de `str`) mais le
+    contrat du payload dépendrait d'un détail d'implémentation d'Airflow.
+    """
+    return str(value) if value is not None else None
+
+
 # Endpoint synchrone volontairement : FastAPI l'exécute dans son threadpool,
 # ce qui évite de bloquer l'event loop avec les requêtes SQLAlchemy.
 @app.get("/api/runs")
@@ -128,6 +137,7 @@ def get_runs(
                 DagRun.dag_id,
                 DagRun.run_id,
                 DagRun.state,
+                DagRun.run_type,
                 DagRun.start_date,
                 DagRun.end_date,
                 DagRun.logical_date,
@@ -150,6 +160,10 @@ def get_runs(
             "dag_id": row.dag_id,
             "run_id": row.run_id,
             "state": row.state,
+            # Le **mode de déclenchement** (scheduled / manual / asset_triggered…) : c'est ce que
+            # l'infobulle résume par ⏰ / ▶️ / 🤖. Le `run_id` porte déjà ce préfixe, mais le deviner
+            # serait un contrat implicite — le Gantt ne retombe dessus qu'en filet.
+            "run_type": _text(row.run_type),
             "start": _iso(row.start_date) or _iso(row.logical_date),
             "end": _iso(row.end_date),
             "logical_date": _iso(row.logical_date),
