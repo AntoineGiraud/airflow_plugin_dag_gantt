@@ -3,6 +3,7 @@ import { Select } from './Select';
 import { BIN_OPTIONS } from '../lib/aggregation';
 import { NBSP, PANEL_TABS, SORT_OPTIONS, stateColor } from '../lib/constants';
 import { shiftDate } from '../lib/time';
+import { stagesHint } from '../lib/view';
 import { clip } from '../lib/tipText';
 import { Box, Button, Flex, HStack, Input, Spacer, Text, VStack } from '../lib/host';
 
@@ -310,7 +311,7 @@ const RibbonViewPanel = ({
         maxW="220px"
         value={stagesText}
         onChange={(e) => setStagesText(e.target.value)}
-        title="Ex. collecte, normalisation, raffinement, export — le tag principal (donc le groupe) est le premier de cette liste présent sur le DAG. Vide = détection automatique par fréquence. Ne filtre rien : ça ne change que l'ordre et l'appartenance des groupes."
+        title={stagesHint}
       />
     </Field>
     <Spacer />

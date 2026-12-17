@@ -56,15 +56,16 @@ assert.equal(shiftDate('2024-03-01', -1), '2024-02-29', 'borne de mois bissextil
 
 const parisAt = (y, m, d, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 
-// Borne à minuit (le défaut) = la journée calendaire, à la milliseconde près : c'est exactement ce
-// que le Gantt affichait avant, et ce que voit quiconque ne touche au réglage.
+// Borne à minuit = la journée calendaire, à la milliseconde près : ce que le Gantt affichait avant,
+// et ce que voit quiconque remet le sélecteur sur « Minuit ».
 const midnight = dayWindow('2026-11-10', '24');
 assert.equal(midnight.startMs, Date.parse('2026-11-10T00:00:00'), 'borne 24 : départ à minuit local');
 assert.equal(midnight.endMs, Date.parse('2026-11-11T00:00:00'), 'borne 24 : fin à minuit local du lendemain');
-assert.equal(dayWindow('2026-11-10').startMs, midnight.startMs, 'heure omise = borne à minuit');
 
-// Borne à 19 h : la page du 10 couvre le 9 19:00 → 10 19:00 (la nuit qui précède reste sur sa page).
+// Borne à 19 h : le **défaut**. La page du 10 couvre le 9 19:00 → 10 19:00 (la nuit qui précède
+// reste sur sa page), donc `dayWindow(date)` sans heure doit tomber là et non sur la calendaire.
 const evening = dayWindow('2026-11-10', '19');
+assert.equal(dayWindow('2026-11-10').startMs, evening.startMs, 'heure omise = borne par défaut (19 h)');
 assert.equal(evening.startMs, parisAt(2026, 11, 9, 19), 'borne 19 : départ à 19:00 la veille');
 assert.equal(evening.endMs, parisAt(2026, 11, 10, 19), 'borne 19 : fin à 19:00 du jour choisi');
 
@@ -80,13 +81,13 @@ assert.equal(span('2026-10-25', '24'), 25 * H, 'journée de 25 h à l\'automne')
 assert.equal(span('2026-03-29', '19'), 23 * H, 'la fenêtre de 19 h qui contient le printemps fait 23 h');
 assert.equal(span('2026-10-25', '19'), 25 * H, 'la fenêtre de 19 h qui contient l\'automne fait 25 h');
 
-// Une heure de borne fautive (URL écrite à la main, env var hors bornes) retombe sur le défaut.
+// Une heure de borne fautive (URL écrite à la main, env var hors bornes) retombe sur le défaut, 19 h.
 assert.equal(parseDayEndHour('19'), 19, 'chaîne chiffrée acceptée, c\'est la forme du <select>');
 assert.equal(parseDayEndHour(7), 7, 'nombre accepté aussi');
-assert.equal(parseDayEndHour('0'), 24, '0 n\'est pas une heure de fin');
-assert.equal(parseDayEndHour('25'), 24, 'hors bornes 1..24');
-assert.equal(parseDayEndHour('nuit'), 24, 'non chiffré = défaut');
-assert.equal(parseDayEndHour('19.5'), 24, 'une demi-heure n\'est pas une heure pleine');
+assert.equal(parseDayEndHour('0'), 19, '0 n\'est pas une heure de fin');
+assert.equal(parseDayEndHour('25'), 19, 'hors bornes 1..24');
+assert.equal(parseDayEndHour('nuit'), 19, 'non chiffré = défaut');
+assert.equal(parseDayEndHour('19.5'), 19, 'une demi-heure n\'est pas une heure pleine');
 
 // « Aujourd'hui » suit la fenêtre qui contient l'instant courant, sinon le bouton ouvrirait chaque
 // soir une page déjà refermée (et sans la ligne « maintenant »).

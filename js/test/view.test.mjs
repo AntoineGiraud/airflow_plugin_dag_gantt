@@ -13,7 +13,7 @@
  */
 import assert from 'node:assert/strict';
 import { BIN_OPTIONS } from '../src/lib/aggregation.js';
-import { DAY_END_OPTIONS, DEFAULT_SORT, SORT_OPTIONS } from '../src/lib/constants.js';
+import { DAY_END_OPTIONS, DEFAULT_SORT, DEFAULT_STAGES, SORT_OPTIONS } from '../src/lib/constants.js';
 import { fmtClock, fmtDayShort, todayLocal } from '../src/lib/time.js';
 import {
   binHint,
@@ -31,12 +31,15 @@ import {
   listTags,
   mergeLegendStates,
   readInitialView,
+  readStagesParam,
   resolveBinMs,
+  stagesHint,
   stateCounts,
   summaryLabel,
   summaryTitle,
   viewToQuery,
   windowChipTitle,
+  writeStagesParam,
 } from '../src/lib/view.js';
 
 const DAY = '2026-11-10';
@@ -191,8 +194,9 @@ assert.equal(index.get(items[0].key), items[0], 'l\'index du tooltip pointe sur 
 
 // Une URL vide donne la vue par défaut, et RIEN d'autre : ces valeurs sont ce que voit un collègue
 // à qui l'on envoie le lien sans paramètre. `date` et `dayEnd` sont **vides** : ce sont les deux
-// seuls réglages qui restent non choisies, pour suivre le contexte (fenêtre courante, journée
-// calendaire) — le conteneur les résout, voir `currentWindowDate` et `DAY_END_DEFAULT`.
+// seuls réglages qui restent non choisies, pour suivre le contexte (fenêtre courante, borne à 19 h)
+// — le conteneur les résout, voir `currentWindowDate` et `DAY_END_DEFAULT`. Les étapes sont en
+// revanche une valeur : la liste de la plateforme, pas une chaîne vide.
 const empty = readInitialView(new URLSearchParams(''));
 assert.deepEqual(
   empty,
@@ -206,10 +210,10 @@ assert.deepEqual(
     sortKey: DEFAULT_SORT,
     bin: DEFAULT_BIN,
     grouped: true,
-    stagesText: '',
+    stagesText: DEFAULT_STAGES,
     collapsed: new Set(),
   },
-  'URL vide = vue par défaut (zoom auto, groupé, agrégation auto)'
+  'URL vide = vue par défaut (zoom auto, groupé, étapes de la plateforme, agrégation auto)'
 );
 
 // Une URL chargée se relit champ par champ — dont l'état en multi-sélection et les groupes
@@ -225,7 +229,7 @@ assert.deepEqual([...loaded.collapsed], ['a', 'b'], 'groupes repliés relus comm
 assert.equal(loaded.zoomAuto, false, '?zoom=day = journée complète');
 assert.equal(loaded.grouped, false, '?group=0 = liste plate');
 assert.equal(loaded.bin, '15m', 'tranche fixe relue');
-assert.equal(loaded.dayEnd, '', 'aucune borne dans cette URL = minuit, la journée calendaire');
+assert.equal(loaded.dayEnd, '', 'aucune borne dans cette URL = le défaut, 19 h');
 
 // `?dayend=` : l'heure de fin de journée voyage en chaîne (la forme du `<select>`), et une valeur
 // hors 1..24 ne traverse pas jusqu'au sélecteur — elle retombe sur le défaut.
@@ -235,17 +239,28 @@ assert.equal(readInitialView(new URLSearchParams('dayend=25')).dayEnd, '', '25 h
 assert.equal(readInitialView(new URLSearchParams('dayend=nuit')).dayEnd, '', 'non chiffré = pas un choix');
 
 // La borne n'existe **que** dans l'URL : ce qu'elle ne dit pas n'existe pour personne. Elle s'écrit
-// donc dès qu'on quitte minuit, et un « Minuit » explicite n'a rien à y écrire — il EST le défaut.
+// donc dès qu'on quitte la borne par défaut (19 h), et un « 19:00 » choisi à la main n'a rien à y
+// écrire — il EST le défaut. « Minuit », en revanche, se partage : ce n'est plus le défaut.
 const chosen = { ...empty, date: '2026-11-10', dayEnd: '' };
 assert.equal(viewToQuery(chosen).dayend, '', 'borne par défaut = rien à écrire dans l\'URL');
-assert.equal(viewToQuery({ ...chosen, dayEnd: '24' }).dayend, '', 'Minuit choisi à la main = le défaut, toujours rien');
+assert.equal(viewToQuery({ ...chosen, dayEnd: '19' }).dayend, '', '19 h choisie à la main = le défaut, toujours rien');
+assert.equal(viewToQuery({ ...chosen, dayEnd: '24' }).dayend, '24', 'la journée calendaire se partage désormais');
 assert.equal(viewToQuery({ ...chosen, dayEnd: '12' }).dayend, '12', 'une borne choisie se partage');
-const shared = new URLSearchParams(viewToQuery({ ...chosen, dayEnd: '19' }));
+const shared = new URLSearchParams(viewToQuery({ ...chosen, dayEnd: '24' }));
 assert.equal(
   readInitialView(shared).dayEnd,
-  '19',
+  '24',
   'aller/retour complet : un lien partagé arrive avec sa borne'
 );
+
+// Les étapes : `readStagesParam` / `writeStagesParam`, et le défaut (`DEFAULT_STAGES`, vide ici :
+// détection par fréquence) ne s'écrit jamais. La sentinelle `stages=auto` reste lue : une instance
+// qui remplit `DEFAULT_STAGES` a besoin de distinguer « vidé volontairement » de « rien dit ».
+assert.equal(viewToQuery(empty).stages, '', 'la liste par défaut ne pollue pas une URL par défaut');
+assert.equal(writeStagesParam(''), '', 'un champ au defaut n\'ecrit rien');
+assert.equal(readStagesParam('auto'), '', '« auto » se lit comme un champ vidé');
+assert.equal(readStagesParam(writeStagesParam('collecte, export')), 'collecte, export', 'aller/retour d\'une liste tapée');
+assert.match(stagesHint, /Vide = d\u00e9tection automatique/, 'l\'infobulle dit le d\'efaut : detection par frequence');
 
 // Valeur inconnue = repli sur le défaut, jamais une valeur qui traverserait jusqu'au sélecteur.
 assert.equal(readInitialView(new URLSearchParams('sort=nimporte-quoi')).sortKey, DEFAULT_SORT, 'tri inconnu = tri par défaut');
@@ -269,7 +284,7 @@ assert.deepEqual(
 );
 assert.deepEqual(viewToQuery(loaded), {
   date: '2026-11-02',
-  dayend: '', // aucune borne dans cette URL : c'est minuit, donc rien à écrire
+  dayend: '', // aucune borne dans cette URL : c'est le défaut, donc rien à écrire
   q: 'nuit', // l'aiguille est tronquée avant d'être écrite
   tag: 'nuit',
   state: 'failed,running',

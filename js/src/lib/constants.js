@@ -8,7 +8,7 @@
 
 export const API_URL = '/dag-gantt-plugin/api/runs';
 
-import { DAY_END_HOUR_DEFAULT } from './time.js';
+import { DAY_END_HOUR_DEFAULT, DAY_END_HOUR_MIDNIGHT } from './time.js';
 
 // Palette officielle Airflow 3 (verifiee dans le bundle UI :
 // {failed:'failed.solid', planned:'stone.solid', queued:'queued.solid',
@@ -63,10 +63,11 @@ export const PANEL_TABS = [
 //
 // Les heures 1 à 3 sont volontairement absentes : c'est la fenêtre où le passage à l'heure d'été
 // supprime ou duplique une heure à Paris, et `new Date(y, m-1, d, 2)` y rend une valeur élastique.
-// 24 (minuit du lendemain) = la journée calendaire, le comportement par défaut.
+// 24 (minuit du lendemain) = la journée calendaire : toujours proposée, mais ce n'est plus le défaut —
+// c'est 19 h, voir `DAY_END_HOUR_DEFAULT` (`time.js`).
 export const DAY_END_OPTIONS = [
-  { value: String(DAY_END_HOUR_DEFAULT), label: 'Fin de journée : Minuit' },
   { value: '19', label: 'Fin de journée : 19:00' },
+  { value: String(DAY_END_HOUR_MIDNIGHT), label: 'Fin de journée : Minuit' },
   { value: '12', label: 'Fin de journée : 12:00' },
   { value: '8', label: 'Fin de journée : 08:00' },
   { value: '7', label: 'Fin de journée : 07:00' },
@@ -76,6 +77,20 @@ export const DAY_END_OPTIONS = [
 /** Forme chaîne de `DAY_END_HOUR_DEFAULT` : défaut du sélecteur et de l'URL quand elle ne porte
  *  aucun `?dayend=`. Les comparaisons **chiffrées** passent par `DAY_END_HOUR_DEFAULT` (`time.js`). */
 export const DAY_END_DEFAULT = String(DAY_END_HOUR_DEFAULT);
+
+/**
+ * Liste d'étapes du champ « Ordre des groupes » quand l'URL n'a rien dit : **vide** ici,
+ * c'est-à-dire détection automatique par fréquence (tag principal = le plus fréquent du DAG).
+ *
+ * Une liste non vide est **exclusive** (`primaryTagOf`) : un DAG qui ne porte aucun de ces tags
+ * tombe dans « autre ». La remplir est donc une décision sur le référentiel de tags de
+ * l'instance — elle se fait dans le champ ⚙️ Affichage (`?stages=…`), pas dans ce fichier.
+ */
+export const DEFAULT_STAGES = '';
+
+/** Ce que porte `?stages=` quand le champ a été vidé volontairement (détection auto par fréquence) :
+ *  sans ce mot, un réglage non vide ne serait jamais le défaut, donc jamais absent de l'URL. */
+export const STAGES_AUTO = 'auto';
 
 // Repères fixes de l'axe. La frontière UTC est en `fg`, le token de contraste maximum du thème
 // (quasi-noir en clair, quasi-blanc en sombre) : ce bundle n'écrit **aucun** hex, les couleurs

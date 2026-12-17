@@ -277,8 +277,14 @@ const urlWritesQuiet = async ({ quiet = 4, every = 25, budget = 8000 } = {}) => 
   }
 };
 
-const mount = async (search) => {
-  win.location.search = search;
+/* Les fixtures de ce fichier sont bâties sur la journée calendaire (des runs de 09:00 à 23:00 du
+   10 nov.) : sans borne épinglée, chacune de ces pages serait la fenêtre **par défaut** à 19 h et la
+   moitié de l'activité tomberait hors page. `mount` épingle donc « Minuit » sauf demande contraire
+   (`{dayEnd: ''}`), et la section 7 couvre la borne par défaut, elle. */
+const mount = async (search, { dayEnd = '24' } = {}) => {
+  const query = new URLSearchParams(search);
+  if (dayEnd && !query.has('dayend')) query.set('dayend', dayEnd);
+  win.location.search = `?${query}`;
   const container = win.document.createElement('div');
   win.document.body.appendChild(container);
   const root = createRoot(container);
@@ -634,7 +640,7 @@ assert.ok(resetAgain.disabled, "réinitialisation désactivée quand aucun filtr
 for (const root of roots.splice(0)) root.unmount();
 await urlWritesQuiet();
 globalThis.__urlWrites = [];
-const hostile = await mount('?date=2026-11-10&bin=auto'); // `bin=auto` est redondant : à laisser tel quel
+const hostile = await mount('?date=2026-11-10&bin=auto', { dayEnd: '' }); // `bin=auto` est redondant : à laisser tel quel
 await urlWritesQuiet();
 assert.deepEqual(
   globalThis.__urlWrites,
@@ -652,13 +658,14 @@ assert.equal(hidden(uiNode(hostile, 'panel-view')), false, 'point de départ : A
 // L'hôte fait son remontage : démontage, puis nouveau rendu dans un autre conteneur — le
 // scénario que ce fichier ne jouait pas (il ne démontait qu'à la fin, et jamais ne remontait).
 roots[roots.length - 1].unmount();
-const again = await mount('?date=2026-11-10&bin=auto');
+const again = await mount('?date=2026-11-10&bin=auto', { dayEnd: '' });
 assert.equal(hidden(uiNode(again, 'panel-view')), false, 'le panneau choisi survit au remontage de l\'hôte');
 assert.equal(hidden(uiNode(again, 'panel-filters')), true, 'et l\'autre reste replié : rien n\'a été réinitialisé');
 await urlWritesQuiet(); // meme raison : laisser arriver ce qui devait arriver, puis conclure
 assert.deepEqual(globalThis.__urlWrites, [], 'un remontage ne déclenche toujours aucune écriture d\'URL');
 
-// Le premier vrai geste, lui, écrit bien — et ne charrie que des clés de la VUE.
+// Le premier vrai geste, lui, écrit bien — et ne charrie que des clés de la VUE. La borne à 19 h
+// (le défaut ici) n'y figure pas : un réglage par défaut n'a rien à écrire, même une fois la vue salie.
 click(uiNode(again, 'window-chip'));
 await until(() => globalThis.__urlWrites.length > 0, 'l\'écriture d\'URL provoquée par le geste')
 assert.deepEqual(
@@ -757,21 +764,38 @@ assert.ok(
   'et ne se contente plus de répéter la date de l\'URL'
 );
 
-// Réglage par défaut (aucun `dayend` dans l'URL) : les bornes envoyées restent la journée calendaire
-// locale, à la milliseconde près. C'est le garde-fou de non-régression : tout ce qui ne touche pas au
-// réglage doit continuer de demander exactement ce qu'il demandait avant.
+// La journée calendaire reste un réglage comme un autre : `?dayend=24` doit remettre les bornes à
+// minuit et faire disparaître le libellé de bornes du titre.
 asked.length = 0;
-const plain = await mount('?date=2026-11-10');
+const calendar = await mount('?date=2026-11-10&dayend=24');
+const calendarRequest = new URL(`http://h${asked.find((u) => u.includes('/api/runs'))}`);
+assert.equal(
+  calendarRequest.searchParams.get('start'),
+  new Date(2026, 10, 10, 0, 0, 0, 0).toISOString(),
+  'borne épinglée à 24 : la page repart de minuit local du jour choisi'
+);
+assert.ok(
+  calendar.textContent.includes(`DAG (${DAY})`),
+  'borne à minuit = le titre garde la seule date choisie, sans libellé de bornes'
+);
+
+// Réglage par défaut (aucun `dayend` dans l'URL) : la page est déjà la fenêtre à 19 h, et le titre
+// doit le dire — c'est maintenant le cas de tous les liens, donc le rappel des bornes n'est plus une
+// faveur rendue à qui tape `?dayend=19`. « Minuit » reste atteignable (`?dayend=24`) et le reste du
+// fichier l'épingle, pour ne pas perdre la journée calendaire de la couverture.
+asked.length = 0;
+const plain = await mount('?date=2026-11-10', { dayEnd: '' });
 const plainRequest = new URL(`http://h${asked.find((u) => u.includes('/api/runs'))}`);
-assert.equal(plainRequest.searchParams.get('start'), new Date(2026, 10, 10, 0, 0, 0, 0).toISOString());
-assert.equal(plainRequest.searchParams.get('end'), new Date(2026, 10, 11, 0, 0, 0, 0).toISOString());
+assert.equal(plainRequest.searchParams.get('start'), new Date(2026, 10, 9, 19).toISOString());
+assert.equal(plainRequest.searchParams.get('end'), new Date(2026, 10, 10, 19).toISOString());
 assert.ok(
   !plainRequest.searchParams.has('dayend'),
   'une borne par défaut ne s\'écrit pas dans une URL qui ne la demande pas'
 );
-assert.ok(
-  plain.textContent.includes(`DAG (${DAY})`),
-  'borne à minuit = le titre garde la seule date choisie, sans libellé de bornes'
+assert.match(
+  plain.textContent,
+  /DAG \([^)]*→[^)]*\)/,
+  'défaut à 19 h = le titre rappelle les bornes, sinon « le 10 » se lirait encore « la journée du 10 »'
 );
 globalThis.fetch = fastFetch;
 

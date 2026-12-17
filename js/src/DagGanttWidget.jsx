@@ -56,14 +56,14 @@ const DagGanttWidget = () => {
 
   /* Deux réglages peuvent rester « non choisies », auquel cas ils suivent le contexte :
      - la **date** : sans `?date=`, c'est la date de la fenêtre qui contient l'instant courant ;
-     - la **fin de journée** : sans `?dayend=`, c'est minuit, la journée calendaire.
+     - la **fin de journée** : sans `?dayend=`, c'est la borne par défaut (`DAY_END_DEFAULT`, 19 h).
      Le choix explicite (URL ou clic) reprend la main et ne bouge plus. */
   const [dateChoice, setDateChoice] = useState(view0.date);
   const [dayEndChoice, setDayEndChoice] = useState(view0.dayEnd);
 
-  /* La borne vit dans l'URL et nulle part ailleurs : pas de réglage d'instance caché derrière, donc
-     un lien partagé dit tout de ce qui était dessiné (`viewToQuery` écrit `dayend` dès qu'il n'est
-     plus à minuit). Le serveur, lui, ne voit que deux instants. */
+  /* La borne vit dans l'URL et nulle part ailleurs : pas de réglage propre à un poste caché derrière,
+     donc un lien partagé dit tout de ce qui était dessiné (`viewToQuery` écrit `dayend` dès qu'il
+     diffère du défaut). Le serveur, lui, ne voit que deux instants. */
   const dayEnd = dayEndChoice || DAY_END_DEFAULT;
 
   /* Date « par défaut » figée à la fenêtre courante : recalculée quand la borne change, jamais à
@@ -112,7 +112,7 @@ const DagGanttWidget = () => {
   useUrlSync(
     viewToQuery({
       date,
-      dayEnd: dayEndChoice, // '' = minuit, la journée calendaire : rien à écrire dans l'URL
+      dayEnd: dayEndChoice, // '' = la borne par défaut : rien à écrire dans l'URL
       nameFilter,
       tagFilter,
       stateFilter,

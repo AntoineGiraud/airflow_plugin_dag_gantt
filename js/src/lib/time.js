@@ -36,8 +36,20 @@ export const shiftDate = (iso, days) => {
   return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
 };
 
-/** Heure de fin de journée par défaut : 24 = minuit du lendemain, la journée calendaire. */
-export const DAY_END_HOUR_DEFAULT = 24;
+/**
+ * Borne de la journée calendaire : 24 = minuit du lendemain, `[minuit J, minuit J+1)`.
+ * Ce n'est **pas** le défaut (voir `DAY_END_HOUR_DEFAULT`) : les deux se distinguent parce que le
+ * libellé des bornes (`dayBoundsLabel`) et l'infobulle du sélecteur décrivent une fenêtre décalée
+ * dès qu'on n'est plus à minuit.
+ */
+export const DAY_END_HOUR_MIDNIGHT = 24;
+
+/**
+ * Heure de fin de journée par défaut : 19, la fin de la journée de travail.
+ * Un run démarré à 20 h appartient donc déjà à la page du **lendemain** — c'est ce que fait déjà
+ * la `logical_date` d'Airflow, et ce que voit un ingénieur qui ouvre le Gantt après 19 h.
+ */
+export const DAY_END_HOUR_DEFAULT = 19;
 
 /** Heure de fin de journée dans 1..24, sinon le défaut : une URL ou une env var peut mentir. */
 export const parseDayEndHour = (raw) => {
@@ -48,9 +60,10 @@ export const parseDayEndHour = (raw) => {
 /**
  * Les deux instants (ms epoch) de la journée demandée, en **heure locale**.
  *
- * `dayEndHour` = heure locale où **se termine** la page du jour `dateStr` : `24` (défaut) redonne
- * `[minuit J, minuit J+1)`, `19` donne `[J-1 19:00, J 19:00)` — la nuit qui précède le jour choisi
- * reste donc sur sa page, alignée sur la `logical_date` que lui attribue déjà Airflow.
+ * `dayEndHour` = heure locale où **se termine** la page du jour `dateStr` : `24` redonne
+ * `[minuit J, minuit J+1)` (la journée calendaire), `19` (le défaut) donne `[J-1 19:00, J 19:00)` —
+ * la nuit qui précède le jour choisi reste donc sur sa page, alignée sur la `logical_date` que lui
+ * attribue déjà Airflow.
  *
  * Les bornes sont bâties sur des composants d'heure locale (`new Date(y, m-1, d, h)`), jamais en
  * ajoutant `DAY_MS` : un jour de changement d'heure dure 23 h ou 25 h, et une durée fixe décalerait
@@ -81,8 +94,9 @@ export const utcMidnights = (startMs, endMs) => {
 /**
  * La date dont la fenêtre `[J-1 h, J h)` contient l'instant courant.
  *
- * Avec une fin de journée à minuit, `todayLocal()`. Avec une borne à 19 h, dès 19 h passées la page
- * « en cours » est celle qui a commencé ce soir : c'est elle qui porte la ligne « maintenant ».
+ * Avec une fin de journée à minuit, `todayLocal()`. Avec la borne par défaut à 19 h, dès 19 h
+ * passées la page « en cours » est celle qui a commencé ce soir : c'est elle qui porte la ligne
+ * « maintenant ».
  * Sans ça, le bouton « aujourd'hui » ouvrirait chaque soir une page déjà refermée.
  */
 export const currentWindowDate = (dayEndHour, nowMs = Date.now()) => {

@@ -20,9 +20,13 @@
  */
 
 import { autoBinMs, BIN_OPTIONS, binLabel, bucketize, parseBin } from './aggregation.js';
-import { DAY_END_DEFAULT, DAY_END_OPTIONS, DEFAULT_SORT, SORT_OPTIONS, STATE_ORDER } from './constants.js';
+import {
+  DAY_END_DEFAULT, DAY_END_OPTIONS, DEFAULT_SORT, DEFAULT_STAGES, SORT_OPTIONS, STAGES_AUTO, STATE_ORDER,
+} from './constants.js';
 import { buildGroups, computeTagRank, parseStages } from './grouping.js';
-import { fmtClock, fmtDayShort, fmtDuration, DAY_END_HOUR_DEFAULT, parseDayEndHour, todayLocal } from './time.js';
+import {
+  DAY_END_HOUR_MIDNIGHT, fmtClock, fmtDayShort, fmtDuration, parseDayEndHour, todayLocal,
+} from './time.js';
 
 /** `?q=` sur dag_id ou run_id, tag exact, états : sélection vide = tout. */
 export const filterRuns = (runs, nameFilter, tagFilter, stateFilter, stateSet) => {
@@ -173,13 +177,31 @@ export { buildGroups };
 // `viewToQuery` pour qu'ils restent l'inverse l'un de l'autre.
 export const DEFAULT_BIN = 'auto';
 
+/**
+ * `?stages=` ⇄ champ « Ordre des groupes », dont le défaut n'est **pas** vide (`DEFAULT_STAGES`).
+ *
+ * Trois états à loger dans une seule clé, d'où la sentinelle `STAGES_AUTO` :
+ * absent = la liste par défaut, `auto` = vidage volontaire (détection par fréquence), sinon la liste
+ * tapée. Sans ça, un champ vidé n'aurait rien à écrire dans l'URL et le rechargement ramènerait le
+ * défaut sous les yeux de quelqu'un qui l'avait pourtant enlevé. Seule limite assumée : une liste
+ * tapée qui serait exactement le mot `auto` se relit comme le mode auto.
+ */
+export const readStagesParam = (raw) =>
+  raw === null ? DEFAULT_STAGES : raw === STAGES_AUTO ? '' : raw;
+
+export const writeStagesParam = (text) => {
+  const value = String(text ?? '').trim();
+  if (value === DEFAULT_STAGES) return ''; // le défaut ne s'écrit pas : URL vide = même vue
+  return value || STAGES_AUTO;
+};
+
 /** `''` → `[]`, `'a,,b'` → `['a', 'b']` : la forme des listes portées par l'URL. */
 const listOf = (raw) => (raw || '').split(',').filter(Boolean);
 
 /**
- * `?dayend=` : une heure de fin de journée 1..24, sinon **aucun choix** (minuit, la journée
- * calendaire). Une valeur fautive n'est pas une raison de peindre une journée à minuit : on l'ignore
- * et on laisse le défaut, plutôt que de la laisser traverser jusqu'au `<select>`.
+ * `?dayend=` : une heure de fin de journée 1..24, sinon **aucun choix** — le défaut, 19 h. Une
+ * valeur fautive n'est pas une raison de peindre une journée n'importe comment : on l'ignore et on
+ * laisse le défaut, plutôt que de la laisser traverser jusqu'au `<select>`.
  */
 export const parseDayEndParam = (raw) => {
   const hour = Number(raw);
@@ -218,7 +240,7 @@ export const readInitialView = (query) => {
     // `''` = pas de choix : ni la date ni la borne ne sont figées avant que la vue n'y touche, pour
     // que « aujourd'hui » suive la fenêtre réelle (voir `currentWindowDate` côté conteneur).
     date: query.get('date') || '',
-    dayEnd: parseDayEndParam(query.get('dayend')), // '' = minuit, la journée calendaire
+    dayEnd: parseDayEndParam(query.get('dayend')), // '' = le défaut (`DAY_END_DEFAULT`, 19 h)
     nameFilter: query.get('q') || '',
     tagFilter: query.get('tag') || '',
     stateFilter: listOf(query.get('state')), // multi-sélection via la légende
@@ -226,7 +248,7 @@ export const readInitialView = (query) => {
     sortKey: SORT_OPTIONS.some((o) => o.value === sort) ? sort : DEFAULT_SORT,
     bin: BIN_OPTIONS.some((o) => o.value === rawBin) ? rawBin : DEFAULT_BIN,
     grouped: query.get('group') !== '0', // défaut : groupé
-    stagesText: query.get('stages') || '', // ex. « collecte, normalisation, export »
+    stagesText: readStagesParam(query.get('stages')), // absent = `DEFAULT_STAGES`, « auto » = détection
     collapsed: new Set(listOf(query.get('collapsed'))), // clés = tags normalisés (ou « autre »)
   };
 };
@@ -236,8 +258,9 @@ export const readInitialView = (query) => {
  * l'URL : une vue par défaut se partage sans paramètre parasite. Ni la date d'aujourd'hui ni
  * l'onglet ouvert du ruban n'y figurent.
  *
- * `dayend` s'écrit dès qu'on quitte minuit : la borne n'existe qu'ici, ni dans une variable d'installe
- * ni dans la mémoire du navigateur, donc un lien qui ne la dit pas ouvrira une journée calendaire.
+ * `dayend` s'écrit dès qu'on quitte la borne par défaut : la borne n'existe qu'ici, ni dans une
+ * variable d'instance ni dans la mémoire du navigateur, donc un lien qui ne la dit pas ouvrira la
+ * fenêtre par défaut (19 h), pas la journée calendaire — d'où le rappel des bornes au titre.
  */
 export const viewToQuery = (view) => ({
   date: view.date !== todayLocal() ? view.date : '',
@@ -249,13 +272,23 @@ export const viewToQuery = (view) => ({
   zoom: view.zoomAuto ? '' : 'day',
   bin: view.bin !== DEFAULT_BIN ? view.bin : '',
   group: view.grouped ? '' : '0',
-  stages: view.stagesText.trim(),
+  stages: writeStagesParam(view.stagesText),
   collapsed: Array.from(view.collapsed).join(','),
 });
 
 /* ------------------------------------------------------------------ */
 /* Textes du ruban : des données, pas des branches de rendu            */
 /* ------------------------------------------------------------------ */
+
+/**
+ * Ce que fait le champ « Ordre des groupes » (infobulle). Vide = détection par fréquence, le
+ * défaut public (`DEFAULT_STAGES` est vide).
+ */
+export const stagesHint =
+  "Le tag principal (donc le groupe) est la première étape de cette liste présente sur le DAG. " +
+  (DEFAULT_STAGES ? `Par défaut : ${DEFAULT_STAGES}. ` : '') +
+  'Vide = détection automatique par fréquence. ' +
+  "Ne filtre rien : ça ne change que l'ordre et l'appartenance des groupes.";
 
 /** Ce que fait la granularité choisie (infobulle du sélecteur `Agrégation des runs`). */
 export const binHint = (bin) => {
@@ -273,7 +306,7 @@ export const binHint = (bin) => {
  */
 export const dayEndHint = (dayEnd) => {
   const hour = parseDayEndHour(dayEnd);
-  if (hour === DAY_END_HOUR_DEFAULT)
+  if (hour === DAY_END_HOUR_MIDNIGHT)
     return 'Chaque page est la journée calendaire, de minuit à minuit (heure de votre navigateur).';
   const at = `${String(hour).padStart(2, '0')}:00`;
   return (
@@ -287,11 +320,12 @@ export const dayEndHint = (dayEnd) => {
  * Les bornes réellement dessinées, en infobulle et dans le titre : « 08 déc. 19:00 → 09 déc. 19:00 ».
  * Vide sur une journée calendaire (borne à minuit) : le titre garde alors la seule date, comme avant.
  *
- * Ce n'est pas un ornement : avec une borne à 19 h, la date choisie désigne la **fin** de la
- * fenêtre. Sans ce rappel, « le 9 » se lirait encore « la journée du 9 ».
+ * Ce n'est pas un ornement : le défaut est à 19 h, donc la date choisie désigne **la fin** de la
+ * fenêtre par défaut. Sans ce rappel, « le 9 » se lirait encore « la journée du 9 » — d'où la
+ * comparaison à `DAY_END_HOUR_MIDNIGHT` et non au défaut.
  */
 export const dayBoundsLabel = ({ dayStart, dayEnd, dayEndHour }) =>
-  parseDayEndHour(dayEndHour) === DAY_END_HOUR_DEFAULT
+  parseDayEndHour(dayEndHour) === DAY_END_HOUR_MIDNIGHT
     ? ''
     : `${fmtDayShort(dayStart)} ${fmtClock(dayStart)} → ${fmtDayShort(dayEnd)} ${fmtClock(dayEnd)}`;
 

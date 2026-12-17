@@ -491,12 +491,18 @@ def seed(days: int, now: datetime, batch: int = 400) -> int:
 def purge() -> int:
     ids = dag_ids()
     with create_session() as session:
-        runs = session.execute(delete(DagRun).where(DagRun.dag_id.in_(ids))).rowcount
+        # Compté **avant** de supprimer : `session.execute(delete(...))` est typé `Result` côté
+        # SQLAlchemy, et `.rowcount` n'existe que sur `CursorResult` — le compter par un `SELECT`
+        # évite un `cast` et garde la requête telle quelle.
+        runs = session.execute(
+            select(func.count()).select_from(DagRun).where(DagRun.dag_id.in_(ids))
+        ).scalar_one()
+        session.execute(delete(DagRun).where(DagRun.dag_id.in_(ids)))
         session.execute(delete(DagVersion).where(DagVersion.dag_id.in_(ids)))
         session.execute(delete(DagTag).where(DagTag.dag_id.in_(ids)))
         session.execute(delete(DagModel).where(DagModel.dag_id.in_(ids)))
         session.commit()
-        return runs or 0
+        return runs
 
 
 def report(now: datetime) -> None:

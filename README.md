@@ -149,8 +149,8 @@ Ce qui tient aujourd'hui, en trois règles :
 
 1. **Le navigateur est la seule autorité sur l'heure locale.** `dayWindow(date, dayEndHour)`
    (`js/src/lib/time.js`) renvoie `{ startMs, endMs }`, deux instants. `dayEndHour = 24` redonne la
-   journée calendaire **à la milliseconde près** : quiconque ne touche au réglage voit exactement ce
-   qu'il voyait avant.
+   journée calendaire **à la milliseconde près** — exactement ce que le Gantt dessinait avant que la
+   borne par défaut ne passe à 19 h ; `?dayend=24` (ou le sélecteur sur « Minuit ») y ramène.
 2. **L'API reçoit des instants, plus jamais des « jours »** :
    `GET /api/runs?start=<ISO avec décalage>&end=<ISO avec décalage>`. Les deux bornes vont ensemble,
    un instant **sans décalage horaire est rejeté en 400** — deviner un fuseau côté serveur est
@@ -161,8 +161,10 @@ Ce qui tient aujourd'hui, en trois règles :
 
 **L'heure de fin de journée** se lit dans l'URL : `?dayend=19`, réglable dans l'onglet ⚙️ Affichage,
 et **rien d'autre** — ni variable d'instance, ni préférence enregistrée dans le navigateur. Ce que
-l'URL ne dit pas n'existe pas : `dayend` absent = `24`, la journée calendaire. La page du jour J
-couvre `[J-1 à H, J à H)`. Heures proposées : **24, 19, 12, 8, 7, 6** —
+l'URL ne dit pas n'existe pas : `dayend` absent = le défaut codé dans `DAY_END_HOUR_DEFAULT`, soit
+**19 h** ; `?dayend=24` ramène la journée calendaire. La page du jour J couvre `[J-1 à H, J à H)`,
+donc **la date choisie désigne la fin de la fenêtre** — le titre du Gantt rappelle les bornes dès
+qu'on n'est plus à minuit, y compris par défaut. Heures proposées : **19, 24, 12, 8, 7, 6** —
 et volontairement **pas 1, 2 ni 3** : c'est la fenêtre où le passage à l'heure d'été supprime ou
 duplique une heure à Paris, une borne posée là deviendrait élastique deux fois par an.
 
@@ -233,8 +235,9 @@ sur quatorze jours — 6 600 lignes en ~7 s, déterministes (aucun `random`), av
 barres qui chevauchent minuit, et une dizaine de `running` sur la journée en cours. Les noms sont
 inventés (`gantt_collecte_capteurs`, `gantt_edl_par_004`, `gantt_spark_meteo`…) et **un DAG sans
 fichier derrière** : le Gantt les affiche, la page native d'un DAG de démo répond 404. Le tag est
-l'étape du pipeline (`collecte`, `normalisation`, `ingestion`, `spark`, `edl`, `enrich`, `monitoring`),
-ce qui donne huit groupes au groupement par défaut — c'est ce qui ressemble à une plateforme réelle.
+l'étape du pipeline (`collecte`, `normalisation`, `ingestion`, `spark`, `edl`, `enrich`, `monitoring`).
+Le groupement par défaut étant la détection par fréquence, l'échantillon dessine directement ces
+groupes d'étapes — c'est ce qui ressemble à une plateforme réelle.
 Ne pas ajouter de tag commun à tout l'échantillon : le groupement retient le tag le plus fréquent, une
 marque « démo » partagée par les 100 DAGs écrasait les étapes et fondait la vue en un seul groupe.
 `--purge` efface par la liste des `dag_id`, jamais par un tag.
@@ -350,7 +353,10 @@ Côté JS, deux étages, parce qu'ils ne prouvent pas la même chose :
   un rendu « qui s'affiche quand même ». Il vérifie aussi le **contrat de bout en bout** de la journée
   à borne (`?dayend=19`) : la requête `/api/runs` doit partir avec les instants `[veille 19:00,
   jour 19:00)` calculés par le navigateur, afficher `00h UTC` sur l'axe et les bornes dans l'en-tête —
-  et, réglage par défaut, demander **exactement** la journée calendaire d'avant, à la milliseconde près.
+  et, **réglage par défaut** (aucun `?dayend=`), demander la même fenêtre à 19 h avec ses bornes au
+  titre, tandis que `?dayend=24` redemande **exactement** la journée calendaire, à la milliseconde près.
+  Le harnais épingle `dayend=24` à ses montages : ses fixtures courent de 09:00 à 23:00 et la moitié
+  de l'activité sortirait de la page par défaut.
 
 Trois pièges évités par ces quatre lignes : installer **la wheel** et non `-e .` (l'editable échoue
 sans `DAG_GANTT_JS_DIR` et, surtout, ne teste pas l'artefact livré) ; `httpx`, requis par
@@ -536,11 +542,18 @@ Ce dépôt est la maison d'un plugin, **pas d'une plateforme**. Hors POC, et ass
   (`airflow 3.1` × Python 3.12) demanderait les `constraints-*` d'Airflow, donc trois environnements
   complets.
 
-- **l'heure de fin de journée ne se mémorise nulle part** : ni variable d'instance, ni préférence en
-  base, ni `localStorage`. Une page ouverte sans `?dayend=` dessine la journée calendaire, même si la
-  page d'avant était à 19 h. Volontaire : un seul porteur de la borne (l'URL) écarte le « pourquoi
-  est-ce que ça s'ouvre à 19 h chez toi et à minuit chez moi », et une prod qui veut 19 h par défaut
-  met un lien favori `?dayend=19` dans son menu plutôt qu'une variable d'install de plus (§2.4).
+- **l'heure de fin de journée ne se mémorise nulle part par personne** : ni variable d'instance, ni
+  préférence en base, ni `localStorage`. Une page ouverte sans `?dayend=` dessine la borne par défaut
+  — 19 h, la fin de la journée de travail, et donc la page du **lendemain** dès 19 h passées — même si
+  la page d'avant était à minuit. Volontaire : un seul porteur de la borne (l'URL) écarte le « pourquoi
+  est-ce que ça s'ouvre à 19 h chez toi et à minuit chez moi », et le défaut est le même pour tout le
+  monde parce qu'il est codé dans le bundle, pas réglé sur un poste. Le « Minuit » historique reste un
+  réglage comme un autre : `?dayend=24` se partage et se met en favori (§2.4).
+- **le groupement est en détection par fréquence** : `DEFAULT_STAGES` est vide, le champ « Ordre
+  des groupes » démarre donc vide. Une liste d'étapes est **exclusive** (`primaryTagOf`), donc un
+  DAG que l'instance n'a pas taggé avec l'une d'elles tombe dans « autre » : la remplir est une
+  décision sur le référentiel de tags de l'instance, pas un réglage d'affichage — le champ
+  ⚙️ Affichage (`?stages=…`) reste l'endroit pour la poser à la volée et la partager en lien.
 
 Pistes produit : durcir l'API (`GetUserDep`), fenêtre glissante multi-jours, surcouche « criticité »
 par tag, panneaux `dashboard`, validation sur le Helm Chart officiel [apache/airflow][helm-airflow]
