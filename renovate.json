@@ -1,0 +1,42 @@
+// Configuration Renovate — les commentaires sont autorisés : Renovate lit ce fichier en
+// JSON5 (https://docs.renovatebot.com/configuration-options/). Le parser strict du CI
+// (json.load, hook `check-json`) n'est pas la référence ici.
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+
+  // Ne proposer une mise à jour qu'après un délai suivant la publication (une version
+  // fraîchement publiée peut être malveillante ou instable).
+  "minimumReleaseAge": "7 days",
+
+  // Les verrous (uv.lock, js/bun.lock) se rafraîchissent sans attendre un bump de dépendance.
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 6am on monday"]
+  },
+
+  // Le bot ouvre des MR, il n'en fusionne aucune : un pipeline vert ne prouve pas le comportement.
+  "automerge": false,
+
+  "packageRules": [
+    {
+      // Dépendances Python du pyproject.toml : on remonte la borne basse, on n'élargit pas
+      // les ranges sans qu'on le demande.
+      "matchManagers": ["uv"],
+      "rangeStrategy": "bump"
+    },
+    {
+      // js/ : `bun` est le manager de `js/bun.lock`.
+      "matchManagers": ["bun", "npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "dependencies JS (minor + patch)"
+    },
+    {
+      // Les actions GitHub sont épinglées par SHA : majeure = à relire, les `inputs:`
+      // peuvent changer de nom ou de défaut.
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["major"],
+      "minimumReleaseAge": "30 days"
+    }
+  ]
+}

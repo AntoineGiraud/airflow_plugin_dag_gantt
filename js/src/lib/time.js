@@ -125,5 +125,5 @@ export const buildTicks = ({ windowStart, windowSpan, dayStart }) => {
       out.push({ t, pct: ((t - windowStart) / windowSpan) * 100, label });
     }
     return out;
-  
+
 };

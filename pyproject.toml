@@ -1,11 +1,9 @@
-[build-system]
-# 1.26 = premier hatchling à gérer PEP 639 (`license` SPDX + `license-files`).
-requires = ["hatchling>=1.26"]
-build-backend = "hatchling.build"
-
 [project]
 name = "airflow-dag-gantt"
-version = "0.7.3"
+# La version vient du tag git (§ [tool.hatch.version] plus bas) : un champ `version` statique
+# ici ferait échouer hatchling (`Metadata field 'version' cannot be both statically defined and
+# listed in project.dynamic`) donc `uv lock`, `uv build` et tout ce qui en découle.
+dynamic = ["version"]
 description = "Global Dag Gantt — vue macro de tous les DagRun d'une journée (Airflow 3.1+)"
 readme = "README.md"
 # 3.12 = plancher réel du déploiement : Astro Runtime 3.2/3.3 = Python 3.12–3.14 (défaut 3.14),
@@ -24,15 +22,36 @@ classifiers = [
 # Ne PAS épingler 3.3 : react_apps/fastapi_apps existent depuis Airflow 3.1.
 dependencies = ["apache-airflow>=3.1"]
 
+[build-system]
+# 1.26 = premier hatchling à gérer PEP 639 (`license` SPDX + `license-files`).
+requires = ["hatchling>=1.26", "hatch-vcs>=0.4"]
+build-backend = "hatchling.build"
+
+# Le tag git est la source de vérité : `v0.7.4` → version `0.7.4` (setuptools-scm tolère le
+# préfixe `v`). Hors tag : `0.7.4.devN+g<sha>` (PEP 440 locale) — des versions de travail,
+# jamais publiées.
+[tool.hatch.version]
+source = "vcs"
+
 [project.urls]
 Homepage = "https://github.com/AntoineGiraud/airflow_plugin_dag_gantt"
 Repository = "https://github.com/AntoineGiraud/airflow_plugin_dag_gantt"
 Issues = "https://github.com/AntoineGiraud/airflow_plugin_dag_gantt/issues"
 
-[project.optional-dependencies]
-# httpx : requis par `fastapi.testclient` — sans lui, `test_api_runs_contract` se **taisait**
-# (skip silencieux) hors conteneur. Un extra de test qui skippe son propre test ne sert à rien.
-dev = ["pytest>=8", "ruff>=0.6", "httpx>=0.27"]
+# Groupe `dev` (et non `[project.optional-dependencies]` : `uv sync` installe les groupes par
+# défaut, les extras non).
+[dependency-groups]
+dev = [
+    # httpx : requis par `fastapi.testclient` — sans lui, `test_api_runs_contract` se
+    # **taisait** (skip silencieux) hors conteneur.
+    "httpx>=0.27",
+    # hatchling dans l'environnement de dev : `hatch_build.py` n'est pas du code mort — sans
+    # le backend résolu, l'import du `BuildHookInterface` tombe en `import-not-found` sous un
+    # type-checker. Mêmes bornes que `[build-system].requires`.
+    "hatchling>=1.26",
+    "pytest>=8",
+    "ruff>=0.6",
+]
 
 # Découverte automatique par Airflow : pas de fichier dans $PLUGINS_FOLDER.
 [project.entry-points."airflow.plugins"]
@@ -47,7 +66,16 @@ artifacts = ["/src/airflow_dag_gantt/static/*"]
 # '/' ancre les patterns à la racine (sinon 'src' attrape aussi plugins/*/src).
 include = ["/src", "/js", "/hatch_build.py", "/pyproject.toml", "/README.md"]
 # Exclus même hors dépôt git (les patterns .gitignore ne s'appliquent alors pas).
-exclude = ["/js/node_modules", "/js/dist", "/src/airflow_dag_gantt/static", "/dist"]
+exclude = [
+    "/js/node_modules",
+    "/src/airflow_dag_gantt/static",
+    "/dist",
+]
+# Le bundle JS **entre** dans l'sdist : `uv build` **sans** `--wheel` construit la wheel
+# **depuis l'sdist dépaqueté**, pas depuis l'arbre — sans `js/dist` à l'intérieur,
+# `hatch_build.py` lève « JS dist not found ». Corollaire : l'sdist publié
+# s'installe sans bun (le bundle y est déjà), seul un dépôt sans `js/dist` refuse encore le build.
+artifacts = ["/js/dist/*"]
 
 [tool.hatch.build.hooks.custom]
 path = "hatch_build.py"
@@ -67,3 +95,10 @@ select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["airflow_dag_gantt"]
+
+# `.astro/` est régénéré par le CLI Astro (`astro dev`) : son harnais de contrôle d'intégrité
+# monkey-patche l'intérieur d'Airflow (`BaseHook`, `Variable.get`, `DagBag(include_examples=…)`) et
+# ne nous appartient pas — le typer reviendrait à corriger du code que la prochaine
+# `astro dev init` écrase. Ruff l'exclut déjà (`extend-exclude`).
+[tool.ty.src]
+exclude = [".astro"]

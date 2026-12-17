@@ -231,7 +231,7 @@ assert.equal(readInitialView(new URLSearchParams('bin=99m')).bin, DEFAULT_BIN, '
 assert.ok(BIN_OPTIONS.some((o) => o.value === readInitialView(new URLSearchParams('bin=60m')).bin), 'tranche connue = conservée');
 
 // `viewToQuery` est l'inverse de `readInitialView` : une vue par défaut ne laisse **aucun**
-// paramètre dans l'URL (sinon le lien de partage ressemble à ?date=…&sort=first&bin=auto…). 
+// paramètre dans l'URL (sinon le lien de partage ressemble à ?date=…&sort=first&bin=auto…).
 assert.deepEqual(
   viewToQuery(empty),
   { date: '', q: '', tag: '', state: '', sort: '', zoom: '', bin: '', group: '', stages: '', collapsed: '' },

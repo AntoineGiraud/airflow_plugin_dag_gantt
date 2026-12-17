@@ -95,5 +95,5 @@ export const buildGroups = (rows, stages, tagRank) => {
       return b.dagCount - a.dagCount || a.key.localeCompare(b.key); // …puis fréquence décroissante (auto)
     });
     return list;
-  
+
 };

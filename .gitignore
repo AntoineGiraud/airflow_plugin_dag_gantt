@@ -20,3 +20,11 @@ dist/
 js/node_modules/
 js/dist/
 src/airflow_dag_gantt/static/
+
+# Caches et répertoires de rapports que les chaînes de CI (et quelques outils locaux) déposent
+# dans le dépôt : cache bun (`BUN_INSTALL_CACHE_DIR`), rapports JUnit/cobertura/SAST.
+js/.bun/
+js/.npm/
+js/.yarn/
+js/reports/
+reports/

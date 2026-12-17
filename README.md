@@ -203,13 +203,14 @@ un webpack-dev-server du poste dupliquerait une **seconde** instance de React da
 ### 3.3 Où vit quoi
 
 ```text
-pyproject.toml                    métadonnées du paquet + entry point airflow.plugins (py 3.12 → 3.14)
+pyproject.toml                    métadonnées du paquet + entry point airflow.plugins (py 3.12 → 3.14, version lue du tag)
 LICENSE                           MIT — embarquée dans le wheel (`license-files` du pyproject)
 hatch_build.py                    hook : câble js/dist → src/airflow_dag_gantt/static
 build.sh                          purge dist/ + bun run build + uv build --wheel → dist/*.whl
 dev.sh                            la loop courte, ci-dessus
 Dockerfile                        runtime Astro + pip install de la wheel LOCALE (valide l'entry point)
 .github/workflows/ci.yml          lint py + santé React + résolution 3.12/3.13/3.14 + build & tests (py 3.14)
+renovate.json                     bumps py/uv, js (bun) et actions GitHub épinglées par SHA, sans automerge
 src/airflow_dag_gantt/{plugin,api}.py   DagGanttPlugin (entry point) + app FastAPI/SQLAlchemy
 src/airflow_dag_gantt/static/     le bundle, copié au build (gitignoré)
 js/                               sources React (webpack + bun, externals globalThis)
@@ -227,7 +228,7 @@ js/                               sources React (webpack + bun, externals global
   src/DagGanttWidget.jsx          le **conteneur** : état de la vue, `useMemo` de dérivation,
                                    assemblage (l'état vit là, les composants reçoivent des props)
 dags/gantt_demo.py                3 DAGs de démo (success / failed / running, tags)
-tests/test_plugin_packaging.py    entry point, URLs, bundle, contrat d'API, cohérence de version
+tests/test_plugin_packaging.py    entry point, URLs, bundle, contrat d'API, version lue du tag
 plans/                            plans d'architecture (dont les choix de distribution §5)
 ```
 
@@ -368,9 +369,12 @@ Quatre détails qui font la différence :
   c'est voulu — une machine qui installe n'exécute **aucun** code de build ;
 - `artifacts = ["/src/airflow_dag_gantt/static/*"]` : `static/` est gitignoré, sans cette ligne hatch
   l'exclurait de la wheel ;
-- `uv build --wheel` et non `uv build` : l'sdist est écrit avant la wheel, un échec du hook
-  laisserait un `.tar.gz` orphelin — et l'sdist, non installable sans bun, n'est de toute façon
-  jamais publié ;
+- `build.sh` fait `uv build --wheel` : l'sdist est écrit avant la wheel, un échec du hook
+  laisserait un `.tar.gz` orphelin dans `dist/`. **Mais un `uv build` sans `--wheel` construit la
+  wheel depuis l'sdist dépaqueté**, où `DAG_GANTT_JS_DIR` ne remonte pas : le bundle doit donc
+  **voyager dans l'sdist** (`artifacts = ["/js/dist/*"]` sur la cible `sdist`) et le hook retombe
+  sur `js/dist/` quand la variable d'env est absente. Bénéfice : l'sdist s'installe sans bun ;
+  seul un dépôt **sans** `js/dist` (un `pip install git+…`) refuse encore le build, et c'est voulu ;
 - `build.sh` **purge `dist/*.whl`** : avec deux wheels, le `pip install …-*.whl` du `Dockerfile`
   reçoit deux arguments et le build Astro casse. Piège vu, pas théorique, juste après un bump.
 
@@ -431,9 +435,12 @@ Ce dépôt est la maison d'un plugin, **pas d'une plateforme**. Hors POC, et ass
   risques, puis écartée : **recette complète en annexe A** de
   `plans/20261109_03_python-313-314-et-release-github.md` (tag → wheel → Release épinglée par
   `#sha256=` → attestations), y compris le fait qu'il **faudrait un autre nom** pour un index public.
-- **Dependabot / osv-scanner** : les 5 actions de la CI sont épinglées par SHA, donc à remonter à la
-  main (5 min, 4 fois par an). Le vrai risque de ce dépôt reste **npm/bun** — ce que produit webpack
-  s'exécute dans l'UI Airflow — et il est tenu par `js/bun.lock` versionné + `--frozen-lockfile` en CI.
+- **Renovate** : `renovate.json` commité, le bot remonte `pyproject.toml` / `uv.lock`,
+  `js/package.json` + `js/bun.lock` et les 5 actions GitHub épinglées par SHA — sans jamais
+  merger. Reste à la main : les versions écrites dans un `entry:` de hook (`uvx ruff@…`,
+  `bunx react-doctor@…`). Le vrai risque de ce dépôt reste **npm/bun** — ce que produit webpack
+  s'exécute dans l'UI Airflow — et il est tenu par `js/bun.lock` versionné + `--frozen-lockfile`
+  en CI.
 - **matrice multi-Python d'exécution** : la CI prouve la **résolution** des métadonnées en
   3.12/3.13/3.14 et **l'exécution** en 3.14 (la version du runtime). Tester la borne basse
   (`airflow 3.1` × Python 3.12) demanderait les `constraints-*` d'Airflow, donc trois environnements
