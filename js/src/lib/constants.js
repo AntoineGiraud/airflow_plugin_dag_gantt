@@ -28,7 +28,7 @@ const STATE_COLOR_BY_STATE = new Map(Object.entries(STATE_COLORS));
 export const stateColor = (state) => STATE_COLOR_BY_STATE.get(state) ?? DEFAULT_COLOR;
 export const STATE_ORDER = ['queued', 'running', 'success', 'failed'];
 
-export const LABEL_WIDTH = 350; // colonne de gauche : ~220 px pour le nom avant les badges (plancher 150 px)
+export const LABEL_WIDTH = 400; // colonne de gauche : ~220 px pour le nom avant les badges (plancher 150 px)
 export const BAR_HEIGHT = 14;
 export const BAR_GAP = 3;
 export const ROW_HEIGHT = BAR_HEIGHT + BAR_GAP; // pas vertical d'une lane (px)
