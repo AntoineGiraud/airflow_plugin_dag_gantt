@@ -16,7 +16,6 @@ import { BAR_HEIGHT, MIN_COUNT_PX, MIN_DUR_PX, ROW_HEIGHT, stateColor } from './
 
 const MINUTE_MS = 60000;
 const HOUR_MS = 60 * MINUTE_MS;
-const DAY_MS = 24 * HOUR_MS;
 
 /** Valeurs du select « Agrégation » (`off` = une barre par run, comme avant). */
 export const BIN_OPTIONS = [
@@ -177,42 +176,42 @@ export const packLanes = (items, maxLanes = 6) => {
   return { packed, lanes: Math.max(laneEnds.length, 1) };
 };
 
-/** Marge (ms) appliquée aux bornes UTC du filtre de journée, voir `barHref`. */
-export const DAY_FILTER_MARGIN_MS = 60 * 60 * 1000;
+/**
+ * Marge (ms) appliquée aux bornes du filtre de journée, voir `barHref`. Elle ne couvre **plus** un
+ * quelconque décalage de fuseau : les bornes sont les instants exacts de la journée affichée. Elle
+ * couvre le seul écart qui reste : le Gantt range les runs d'après `start_date`, la page native
+ * filtre `run_after`, et un run déclenché à 23:58 mais démarré à 00:04 est de la nouvelle journée
+ * sans y avoir son `run_after`. Elargir ne peut qu'inclure un run de plus, jamais en cacher.
+ */
+export const DAY_FILTER_MARGIN_MS = HOUR_MS;
 
 /**
  * Lien d'une barre — **fonction pure** : aucune dépendance à l'état (plus de filtre
- * par état ni de bornes de tranche), seule la journée de la page compte.
+ * par état ni de bornes de tranche), seule la fenêtre affichée compte.
  *
  * - run isolé -> grille du run `/dags/<dag_id>/runs/<run_id>` ;
- * - bucket (ou run isolé sans `run_id`) -> liste des runs du DAG filtrée sur **la
- *   journée concernée par la page Gantt** : `run_after_gte` = minuit local du jour,
- *   `run_after_lte` = minuit local du jour suivant (`dayStartMs` + 24 h, ce qui suit
- *   le Gantt y compris les jours de 23/25 h autour d'un changement d'heure).
- *   `dayStartMs` est facultatif : absent, on retombe sur les bornes de la barre.
+ * - bucket (ou run isolé sans `run_id`) -> liste des runs du DAG filtrée sur **la fenêtre de la
+ *   page** : `run_after_gte` = `dayStartMs`, `run_after_lte` = `dayEndMs`, les deux instants de
+ *   `dayWindow` — donc la borne à 19 h et les jours de 23/25 h suivent ce que l'écran montre.
+ *   Sans ces deux bornes, on retombe sur celles de la barre.
  *
  * Clés vérifiées dans le bundle UI de l'hôte (Airflow 3.3.2+astro) : l'enum
  * `SearchParamsKeys` expose `RUN_AFTER_GTE` / `RUN_AFTER_LTE` — donc **plus** de
  * `state` (le filtre d'état est volontairement retiré) et jamais `run_state`, qui
  * n'existe pas sur cette page (son équivalent réel, `dag_run_state`, filtre la liste
  * des DAGs).
- * Les bornes sont élargies d'1 h côté UTC : la page native filtre `run_after` en
- * UTC alors que le Gantt dessine d'après `start_date` en heure locale — sans marge,
- * un run démarré juste après minuit local disparaîtrait de la liste (1 h couvre
- * tous les fuseaux utiles à une instance ; élargir ne peut qu'inclure un run de
- * plus, jamais en cacher).
  *
  * Caveat conservé : la page native pagine 10 runs par défaut.
  */
-export const barHref = (item, dayStartMs) => {
+export const barHref = (item, dayStartMs, dayEndMs) => {
   const listUrl = `/dags/${encodeURIComponent(item.dagId)}/runs`;
   if (item.kind !== 'bucket' && item.run && item.run.run_id) {
     return `${listUrl}/${encodeURIComponent(item.run.run_id)}`;
   }
   const params = new URLSearchParams();
-  if (Number.isFinite(dayStartMs)) {
+  if (Number.isFinite(dayStartMs) && Number.isFinite(dayEndMs)) {
     params.set('run_after_gte', new Date(dayStartMs - DAY_FILTER_MARGIN_MS).toISOString());
-    params.set('run_after_lte', new Date(dayStartMs + DAY_MS + DAY_FILTER_MARGIN_MS).toISOString());
+    params.set('run_after_lte', new Date(dayEndMs + DAY_FILTER_MARGIN_MS).toISOString());
   } else {
     if (item.startMs != null) params.set('run_after_gte', new Date(item.startMs).toISOString());
     if (item.endMs != null) params.set('run_after_lte', new Date(item.endMs).toISOString());

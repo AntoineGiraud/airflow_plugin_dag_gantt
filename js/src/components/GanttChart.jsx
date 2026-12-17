@@ -1,10 +1,11 @@
 import React from 'react';
 import { DagRow } from './DagRow';
 import { GroupHeader } from './GroupHeader';
-import { TimeScale } from './TimeScale';
-import { NO_ITEMS } from '../lib/constants';
+import { TimeScale, UtcGuides } from './TimeScale';
+import { LABEL_WIDTH, NO_ITEMS } from '../lib/constants';
 import { primaryTagOf } from '../lib/grouping';
 import { Box, Text } from '../lib/host';
+import { RunningNowLine } from './RunningNowLine';
 
 /* ------------------------------------------------------------------ */
 /* Le Gantt lui-même : chargement / vide / graphique (groupé ou à plat) */
@@ -32,6 +33,7 @@ const GanttRow = ({ row, primaryTag, groupTag, model }) => (
     windowSpan={model.windowSpan}
     chartWidth={model.chartWidth}
     dayStartMs={model.dayStart}
+    dayEndMs={model.dayEnd}
   />
 );
 
@@ -78,13 +80,17 @@ export const GanttChart = React.memo(function GanttChart({
   tagRank,
   itemsByDag,
   date,
+  dayLabel,
   ticks,
+  marks = [],
+  utcMidnightMs = [],
   chartRef,
   now,
   windowStart,
   windowSpan,
   chartWidth,
   dayStart,
+  dayEnd,
   onChartMouseOver,
   onChartMouseLeave,
   onChartClick,
@@ -95,10 +101,11 @@ export const GanttChart = React.memo(function GanttChart({
 
   // Les cinq valeurs dont a besoin chaque ligne, regroupées pour ne pas les ressasser
   // dans les deux modes. Aucun calcul ici : ce sont les `useMemo` du conteneur, tels quels.
-  const model = { itemsByDag, windowStart, windowSpan, chartWidth, dayStart };
+  const model = { itemsByDag, windowStart, windowSpan, chartWidth, dayStart, dayEnd };
 
   return (
     <Box
+      position="relative"
       borderWidth="1px"
       borderColor="border.subtle"
       borderRadius="md"
@@ -109,7 +116,10 @@ export const GanttChart = React.memo(function GanttChart({
     >
       <TimeScale
         date={date}
+        dayLabel={dayLabel}
         ticks={ticks}
+        marks={marks}
+        utc={utcMidnightMs}
         chartRef={chartRef}
         now={now}
         windowStart={windowStart}
@@ -120,6 +130,24 @@ export const GanttChart = React.memo(function GanttChart({
       ) : (
         <FlatRows rows={rows} stages={stages} tagRank={tagRank} model={model} />
       )}
+      {/* Repères verticaux **sur les lignes de DAG**, au-dessus d'elles : `00h UTC` et « maintenant »
+          ne doivent pas s'arrêter au bandeau du haut, sinon on ne peut pas suivre la frontière d'un
+          run à l'autre à la verticale. `pointerEvents="none"` : ce calque ne prend jamais ni le clic
+          ni le survol d'une barre, ils restent délégués depuis ce `Box`.
+
+          Décalé de `LABEL_WIDTH` : la zone de temps commence là, et c'est en pourcentage de cette
+          zone que barres et graduations sont posées. */}
+      <Box
+        position="absolute"
+        top={0}
+        bottom={0}
+        left={`${LABEL_WIDTH}px`}
+        right={0}
+        pointerEvents="none"
+      >
+        <UtcGuides times={utcMidnightMs} windowStart={windowStart} windowSpan={windowSpan} />
+        <RunningNowLine now={now} windowStart={windowStart} windowSpan={windowSpan} />
+      </Box>
     </Box>
   );
 });

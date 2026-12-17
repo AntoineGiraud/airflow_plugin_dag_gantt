@@ -11,8 +11,8 @@
  *
  * - **l'aller/retour URL ↔ vue** (`readInitialView` / `viewToQuery`) : tout ce que l'URL porte,
  *   et uniquement la VUE — l'onglet ouvert du ruban y reste étranger, volontairement ;
- * - **les textes du ruban** (`binHint`, `summaryLabel`, `summaryTitle`, `windowChipTitle`) :
- *   un libellé est une donnée, pas une branche de rendu — il est donc testable.
+ * - **les textes du ruban** (`binHint`, `dayEndHint`, `summaryLabel`, `summaryTitle`,
+ *   `windowChipTitle`) : un libellé est une donnée, pas une branche de rendu — il est donc testable.
  *
  * Les dérivations prennent le **tableau de runs**, jamais l'objet `data` renvoyé par l'API : le
  * `useMemo` qui les appelle capture exactement ce qu'il déclare comme dépendance ( rien de
@@ -20,9 +20,9 @@
  */
 
 import { autoBinMs, BIN_OPTIONS, binLabel, bucketize, parseBin } from './aggregation.js';
-import { DEFAULT_SORT, SORT_OPTIONS, STATE_ORDER } from './constants.js';
+import { DAY_END_DEFAULT, DAY_END_OPTIONS, DEFAULT_SORT, SORT_OPTIONS, STATE_ORDER } from './constants.js';
 import { buildGroups, computeTagRank, parseStages } from './grouping.js';
-import { fmtClock, fmtDuration, todayLocal } from './time.js';
+import { fmtClock, fmtDayShort, fmtDuration, DAY_END_HOUR_DEFAULT, parseDayEndHour, todayLocal } from './time.js';
 
 /** `?q=` sur dag_id ou run_id, tag exact, états : sélection vide = tout. */
 export const filterRuns = (runs, nameFilter, tagFilter, stateFilter, stateSet) => {
@@ -177,6 +177,34 @@ export const DEFAULT_BIN = 'auto';
 const listOf = (raw) => (raw || '').split(',').filter(Boolean);
 
 /**
+ * `?dayend=` : une heure de fin de journée 1..24, sinon **aucun choix** (minuit, la journée
+ * calendaire). Une valeur fautive n'est pas une raison de peindre une journée à minuit : on l'ignore
+ * et on laisse le défaut, plutôt que de la laisser traverser jusqu'au `<select>`.
+ */
+export const parseDayEndParam = (raw) => {
+  const hour = Number(raw);
+  return Number.isInteger(hour) && hour >= 1 && hour <= 24 ? String(hour) : '';
+};
+
+/**
+ * Options du sélecteur de borne : celles proposées + la valeur effective si elle est hors liste —
+ * une URL écrite à la main (`?dayend=17`) y a droit. Sans ça, un `<select>` qui ne contient pas sa
+ * propre valeur s'affiche vide alors que la vue, elle, est correcte.
+ */
+export const dayEndOptions = (effective) => {
+  const value = String(effective);
+  if (value === DAY_END_DEFAULT || DAY_END_OPTIONS.some((o) => o.value === value)) {
+    // Comparaison chaîne contre chaîne : `value` vient de l'URL / du `<select>`.
+    return DAY_END_OPTIONS;
+  }
+  const hour = parseDayEndHour(value);
+  return [
+    ...DAY_END_OPTIONS,
+    { value, label: `Fin de journée : ${String(hour).padStart(2, '0')}:00 (hors liste)` },
+  ];
+};
+
+/**
  * Query string → réglages de la vue, défauts appliqués.
  *
  * Un seul endroit lit l'URL : les valeurs inconnues (`?sort=nope`, `?bin=99m`) retombent sur le
@@ -187,7 +215,10 @@ export const readInitialView = (query) => {
   const sort = query.get('sort');
   const rawBin = query.get('bin');
   return {
-    date: query.get('date') || todayLocal(),
+    // `''` = pas de choix : ni la date ni la borne ne sont figées avant que la vue n'y touche, pour
+    // que « aujourd'hui » suive la fenêtre réelle (voir `currentWindowDate` côté conteneur).
+    date: query.get('date') || '',
+    dayEnd: parseDayEndParam(query.get('dayend')), // '' = minuit, la journée calendaire
     nameFilter: query.get('q') || '',
     tagFilter: query.get('tag') || '',
     stateFilter: listOf(query.get('state')), // multi-sélection via la légende
@@ -204,9 +235,13 @@ export const readInitialView = (query) => {
  * Vue → paramètres d'URL. Un réglage **à son défaut donne une chaîne vide**, donc disparaît de
  * l'URL : une vue par défaut se partage sans paramètre parasite. Ni la date d'aujourd'hui ni
  * l'onglet ouvert du ruban n'y figurent.
+ *
+ * `dayend` s'écrit dès qu'on quitte minuit : la borne n'existe qu'ici, ni dans une variable d'installe
+ * ni dans la mémoire du navigateur, donc un lien qui ne la dit pas ouvrira une journée calendaire.
  */
 export const viewToQuery = (view) => ({
   date: view.date !== todayLocal() ? view.date : '',
+  dayend: view.dayEnd !== DAY_END_DEFAULT ? view.dayEnd : '',
   q: view.nameFilter.trim(),
   tag: view.tagFilter,
   state: view.stateFilter.join(','),
@@ -230,19 +265,54 @@ export const binHint = (bin) => {
   return `Une barre par tranche de ${binLabel(parseBin(bin))} ; rouge dès qu'un run du bucket a échoué.`;
 };
 
+/**
+ * Ce que change la borne de journée (infobulle du sélecteur `Fin de journée`).
+ *
+ * Le mot d'ordre est là : une page n'est plus « le 9 » mais une fenêtre de 23 à 25 h, et le titre
+ * du Gantt doit le dire — sinon on remplace un bug de fuseau par une lecture de date fausse.
+ */
+export const dayEndHint = (dayEnd) => {
+  const hour = parseDayEndHour(dayEnd);
+  if (hour === DAY_END_HOUR_DEFAULT)
+    return 'Chaque page est la journée calendaire, de minuit à minuit (heure de votre navigateur).';
+  const at = `${String(hour).padStart(2, '0')}:00`;
+  return (
+    `Chaque page couvre ${at} de la veille à ${at} du jour choisi : la nuit reste entière sur une ` +
+    'page et la journée de travail reste sur celle du jour. Un run démarré à 02:00 garde la date ' +
+    'que lui donne déjà Airflow. Les bornes exactes sont rappelées dans le titre du Gantt.'
+  );
+};
+
+/**
+ * Les bornes réellement dessinées, en infobulle et dans le titre : « 08 déc. 19:00 → 09 déc. 19:00 ».
+ * Vide sur une journée calendaire (borne à minuit) : le titre garde alors la seule date, comme avant.
+ *
+ * Ce n'est pas un ornement : avec une borne à 19 h, la date choisie désigne la **fin** de la
+ * fenêtre. Sans ce rappel, « le 9 » se lirait encore « la journée du 9 ».
+ */
+export const dayBoundsLabel = ({ dayStart, dayEnd, dayEndHour }) =>
+  parseDayEndHour(dayEndHour) === DAY_END_HOUR_DEFAULT
+    ? ''
+    : `${fmtDayShort(dayStart)} ${fmtClock(dayStart)} → ${fmtDayShort(dayEnd)} ${fmtClock(dayEnd)}`;
+
 /** La ligne du haut : combien de runs survivent aux filtres, combien l'agrégation en a fusionnés. */
 export const summaryLabel = (filteredCount, mergedCount) =>
   `${filteredCount} run${filteredCount > 1 ? 's' : ''}` +
   (mergedCount > 0 ? ` · ${mergedCount} fusionnés` : '');
 
-/** Ce que la ligne du haut ne dit pas : bornes, étendue et tranche, en infobulle. */
-export const summaryTitle = ({ windowStart, windowSpan, zoomed, mergedCount, binMs }) =>
+/**
+ * Ce que la ligne du haut ne dit pas : bornes, étendue et tranche, en infobulle. `dayLabel`
+ * (`dayBoundsLabel`) rappelle la journée entière quand elle ne tombe plus à minuit.
+ */
+export const summaryTitle = ({ windowStart, windowSpan, zoomed, mergedCount, binMs, dayLabel }) =>
   `${fmtClock(windowStart)} → ${fmtClock(windowStart + windowSpan)} ` +
   `(${fmtDuration(windowSpan)}, ${zoomed ? 'fenêtre ajustée aux runs filtrés' : 'journée complète'})` +
+  (dayLabel ? ` · journée : ${dayLabel}` : '') +
   (mergedCount > 0 ? ` · ${mergedCount} runs fusionnés par tranche de ${binLabel(binMs)}` : '');
 
 /** La puce d'état de la fenêtre, qui est aussi le bouton de bascule du zoom auto. */
-export const windowChipTitle = ({ windowStart, windowSpan, zoomAuto }) =>
+export const windowChipTitle = ({ windowStart, windowSpan, zoomAuto, dayLabel }) =>
   `${fmtClock(windowStart)} → ${fmtClock(windowStart + windowSpan)} · ${fmtDuration(windowSpan)}\n` +
+  (dayLabel ? `Journée : ${dayLabel}\n` : '') +
   `${zoomAuto ? 'Zoom auto sur les runs filtrés (3 h minimum)' : 'Journée complète'}\n` +
   `Cliquer pour ${zoomAuto ? 'afficher les 24 h' : 'zoomer sur les runs filtrés'}`;

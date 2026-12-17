@@ -12,7 +12,7 @@ import { Box } from '../lib/host';
    couvertes par le test node. Ici ne reste que la seule question de rendu : la barre est-elle
    un lien, ou une simple zone survolable ? */
 
-export const Bar = React.memo(function Bar({ item, windowStart, windowSpan, chartWidth, dayStartMs }) {
+export const Bar = React.memo(function Bar({ item, windowStart, windowSpan, chartWidth, dayStartMs, dayEndMs }) {
   const geometry = barGeometry(item, { windowStart, windowSpan, chartWidth });
   const common = barVisualProps(item);
   const label = barLabel(item, geometry);
@@ -37,7 +37,7 @@ export const Bar = React.memo(function Bar({ item, windowStart, windowSpan, char
   }
   return (
     <a
-      href={barHref(item, dayStartMs)}
+      href={barHref(item, dayStartMs, dayEndMs)}
       data-nav=""
       data-gk={item.key}
       className="gk-nav"

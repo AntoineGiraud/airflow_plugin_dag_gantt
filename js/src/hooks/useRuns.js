@@ -19,28 +19,47 @@ import { hasLiveRuns } from '../lib/view';
    D'où le plafond en LRU : une journée dense pèse plusieurs centaines de kilo-octets, on
    ne promène pas un mois de navigation en mémoire. Et « afficher d'abord, rafraîchir
    ensuite » ne veut pas dire afficher du périmé : la requête part quand même à chaque
-   montage et à chaque changement de journée. */
+   montage et à chaque changement de journée.
+
+   La clé de cache porte la **fenêtre**, pas seulement la date : la même journée vue avec deux
+   heures de fin de journée différentes (`?dayend=`) est deux jeux de runs distincts. Les confondre
+   afficherait la nuit de la veille sous une borne à minuit.
+
+   Les bornes partent en instants (`start`/`end`), jamais en « journée » : c'est le navigateur qui
+   sait ce que vaut « le 9 » chez lui, et le serveur qui raisonne en journée UTC est exactement le
+   bug qui faisait disparaître les runs du petit matin. */
 
 const EMPTY = { runs: [], count: 0 };
 const MAX_CACHED_DAYS = 5;
 
-/** date -> payload, le plus récemment écrit en dernier (l'itération de `keys()` = le plus vieux). */
+/** clé de fenêtre -> payload, la plus récemment écrite en dernier (l'itération de `keys()` = la plus vieille). */
 const cache = new Map();
 
-const remember = (date, payload) => {
-  cache.delete(date); // re-insertion = « le plus récent »
-  cache.set(date, payload);
+// `date` entre dans la clé pour la lisibilité (et le payload renvoyé), ce sont les instants qui
+// décident vraiment du contenu.
+const cacheKey = (date, day) => `${date}|${day.startMs}|${day.endMs}`;
+
+const remember = (key, payload) => {
+  cache.delete(key); // re-insertion = « le plus récent »
+  cache.set(key, payload);
   if (cache.size > MAX_CACHED_DAYS) cache.delete(cache.keys().next().value);
 };
 
-export const useRuns = (date) => {
+/**
+ * Runs de la fenêtre `[day.startMs, day.endMs)` + rafraîchissement périodique léger + horloge.
+ *
+ * `day` vient de `dayWindow(date, dayEndHour)` : deux instants locaux, donc une fenêtre juste
+ * quelle que soit l'heure de fin de journée choisie.
+ */
+export const useRuns = (date, day) => {
+  const key = cacheKey(date, day);
   // Initialiseurs **lazy** : un remontage repart de la mémoire, jamais d'une page blanche.
-  // `state.date` porte la journée du payload : tant que l'effet réseau n'a pas répondu, c'est
+  // `state.key` porte la fenêtre du payload : tant que l'effet réseau n'a pas répondu, c'est
   // cette clé qui décide si `state.data` est bien la journée demandée — jamais l'autre.
-  const [state, setState] = useState(() => ({ date, data: cache.get(date) || EMPTY }));
+  const [state, setState] = useState(() => ({ key, data: cache.get(key) || EMPTY }));
   // Des requêtes en vol, pas un booléen : deux rafraîchissements qui se chevauchent ne peuvent
   // alors pas effacer le drapeau l'un de l'autre, et le `finally` peut être inconditionnel.
-  const [inFlight, setInFlight] = useState(() => (cache.has(date) ? 0 : 1));
+  const [inFlight, setInFlight] = useState(() => (cache.has(key) ? 0 : 1));
   const [error, setError] = useState(null);
   const [now, setNow] = useState(Date.now());
   // Temps « gelé » à la minute : alimente rows, la fenêtre et les barres. Un run qui
@@ -48,21 +67,27 @@ export const useRuns = (date) => {
   // seule la ligne « maintenant » (1 élément) garde le `now` brut.
   const nowQ = Math.floor(now / 60000) * 60000;
 
-  // Ce qu'on affiche **à ce rendu** : le payload de la journée demandée, qu'il vienne de l'état
+  // Ce qu'on affiche **à ce rendu** : le payload de la fenêtre demandée, qu'il vienne de l'état
   // ou de la mémoire. Un `useEffect` ne pourrait pas le faire — il tourne après la peinture, et
   // on verrait une frame de la journée précédente à chaque coup de ⬅️/➡️.
-  const data = state.date === date ? state.data : cache.get(date) || EMPTY;
+  const data = state.key === key ? state.data : cache.get(key) || EMPTY;
 
   const fetchData = useCallback(
     async (cancelToken) => {
       setInFlight((n) => n + 1);
+      // `date` en plus des bornes : il ne filtre rien (le serveur ne l'utilise que si aucune borne
+      // n'est fournie), il rend la requête et le payload lisibles dans un journal ou un curl.
+      const url =
+        `${API_URL}?date=${date}` +
+        `&start=${new Date(day.startMs).toISOString()}` +
+        `&end=${new Date(day.endMs).toISOString()}`;
       try {
-        const response = await fetch(`${API_URL}?date=${date}`);
+        const response = await fetch(url);
         if (cancelToken && cancelToken.aborted) return;
         if (!response.ok) throw new Error(`API ${response.status}`);
         const payload = await response.json();
-        setState({ date, data: payload });
-        remember(date, payload);
+        setState({ key, data: payload });
+        remember(key, payload);
         setError(null);
       } catch (err) {
         if (cancelToken && cancelToken.aborted) return;
@@ -71,7 +96,7 @@ export const useRuns = (date) => {
         setInFlight((n) => Math.max(0, n - 1)); // inconditionnel : succès comme échec libèrent
       }
     },
-    [date]
+    [date, key, day.startMs, day.endMs]
   );
 
   // Chargement + rafraichissement periodique leger (runs running, nouveaux runs)

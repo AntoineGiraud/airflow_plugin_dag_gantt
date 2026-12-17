@@ -200,6 +200,8 @@ runs.push({
 });
 const FAILED = runs.filter((r) => r.state === 'failed').length;
 
+/* Un seul endpoint pour tout le widget : c'est l'URL qui porte la borne de journée, plus de
+   réglage d'instance à aller chercher (`/api/config` a été retiré du paquet). */
 globalThis.fetch = async () => ({
   ok: true,
   status: 200,
@@ -721,7 +723,59 @@ releaseSlow();
 await settle(); // rien ne doit rester en vol au démontage
 globalThis.fetch = fastFetch;
 
-/* ------------------------------- 7. filets ------------------------------- */
+/* ------------------------------- 7. journée à borne décalée ------------------------------- */
+
+/* Le contrat de bout en bout, celui qu'aucune test unitaire ne peut voir : une URL `?dayend=19`
+   doit **demander** la fenêtre `[veille 19:00, jour 19:00)` en instants absolus, et la peindre. Chacun
+   chez soi, `dayWindow`, le sélecteur et l'API peuvent être justes et la requête repartir quand même
+   en journée UTC — le bug d'origine, invisible depuis l'extérieur. */
+const asked = [];
+globalThis.fetch = async (url) => {
+  asked.push(String(url));
+  return fastFetch(url);
+};
+const shifted = await mount('?date=2026-11-10&dayend=19');
+const shiftedRequest = new URL(`http://h${asked.find((u) => u.includes('/api/runs'))}`);
+assert.equal(
+  shiftedRequest.searchParams.get('start'),
+  new Date(2026, 10, 9, 19).toISOString(),
+  'la requête démarre à 19:00 local la veille, pas à 00:00 UTC'
+);
+assert.equal(
+  shiftedRequest.searchParams.get('end'),
+  new Date(2026, 10, 10, 19).toISOString(),
+  'et s\'arrête à 19:00 local du jour choisi'
+);
+assert.match(shifted.textContent, /00h UTC/, 'la frontière du jour UTC se lit sur l\'axe');
+assert.match(
+  shifted.textContent,
+  /DAG \([^)]*→[^)]*\)/,
+  'l\'en-tête dit les bornes réelles de la page, pas seulement la date choisie'
+);
+assert.ok(
+  !shifted.textContent.includes(`DAG (${DAY})`),
+  'et ne se contente plus de répéter la date de l\'URL'
+);
+
+// Réglage par défaut (aucun `dayend` dans l'URL) : les bornes envoyées restent la journée calendaire
+// locale, à la milliseconde près. C'est le garde-fou de non-régression : tout ce qui ne touche pas au
+// réglage doit continuer de demander exactement ce qu'il demandait avant.
+asked.length = 0;
+const plain = await mount('?date=2026-11-10');
+const plainRequest = new URL(`http://h${asked.find((u) => u.includes('/api/runs'))}`);
+assert.equal(plainRequest.searchParams.get('start'), new Date(2026, 10, 10, 0, 0, 0, 0).toISOString());
+assert.equal(plainRequest.searchParams.get('end'), new Date(2026, 10, 11, 0, 0, 0, 0).toISOString());
+assert.ok(
+  !plainRequest.searchParams.has('dayend'),
+  'une borne par défaut ne s\'écrit pas dans une URL qui ne la demande pas'
+);
+assert.ok(
+  plain.textContent.includes(`DAG (${DAY})`),
+  'borne à minuit = le titre garde la seule date choisie, sans libellé de bornes'
+);
+globalThis.fetch = fastFetch;
+
+/* ------------------------------- 8. filets ------------------------------- */
 
 // Les conteneurs sont vides depuis la section 6 : les chiffres viennent du relevé du montage.
 for (const root of roots) root.unmount();

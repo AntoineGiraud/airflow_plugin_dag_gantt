@@ -225,3 +225,58 @@ def test_version_matches_the_installed_distribution():
     except PackageNotFoundError:
         pytest.skip(f"paquet `{published_name}` non installé : rien à comparer à __version__")
     assert airflow_dag_gantt.__version__ == installed
+
+
+# ---------------------------------------------------------------------------
+# Fenêtre de la journée : le référentiel vient du client, plus du serveur
+# ---------------------------------------------------------------------------
+
+
+def test_window_uses_client_instants_and_not_a_utc_day():
+    """Une journée « à la française » est deux instants, pas un `[00:00, 24:00)` UTC.
+
+    Le cas qui faisait disparaître des runs : la page du 9 demandée depuis Paris (UTC+1 en
+    décembre) court de `2026-12-08T23:00Z` à `2026-12-09T23:00Z`. Un run démarré à 23:30 UTC la
+    veille — 00:30 chez celui qui regarde — est de cette page, alors que la journée UTC du 9
+    l'excluait.
+    """
+    from datetime import UTC, datetime
+
+    from airflow_dag_gantt.api import _window
+
+    start, end = _window(None, "2026-12-08T23:00:00Z", "2026-12-09T23:00:00Z")
+    assert start == datetime(2026, 12, 8, 23, tzinfo=UTC), "le Z de toISOString() doit être accepté"
+    assert end == datetime(2026, 12, 9, 23, tzinfo=UTC)
+
+    night_run = datetime(2026, 12, 8, 23, 30, tzinfo=UTC)  # 00:30 heure de Paris, le 9
+    assert start <= night_run < end, "le run du petit matin est bien de la journée demandée"
+
+    legacy_start, legacy_end = _window("2026-12-09", None, None)
+    assert not legacy_start <= night_run < legacy_end, (
+        "la journée UTC (chemin `date=`) exclut toujours ce run : c'est ce que le client évite "
+        "désormais en envoyant ses propres bornes"
+    )
+
+
+def test_window_refuses_ambiguous_bounds():
+    """Ni fusion des deux chemins, ni instant sans décalage, ni fenêtre à l'envers."""
+    import pytest as _pytest
+    from fastapi import HTTPException
+
+    from airflow_dag_gantt.api import _window
+
+    cases = {
+        "start and end must come together": (None, "2026-12-08T23:00:00Z", None),
+        "start must carry a UTC offset": (None, "2026-12-08T23:00:00", "2026-12-09T23:00:00Z"),
+        "end must be after start": (None, "2026-12-09T23:00:00Z", "2026-12-08T23:00:00Z"),
+        "start must be an ISO-8601 instant, e.g. 2026-12-08T23:00:00+00:00": (
+            None,
+            "avant-hier",
+            "2026-12-09T23:00:00Z",
+        ),
+    }
+    for detail, args in cases.items():
+        with _pytest.raises(HTTPException) as caught:
+            _window(*args)
+        assert caught.value.status_code == 400, args
+        assert caught.value.detail == detail, f"détail attendu « {detail} »"

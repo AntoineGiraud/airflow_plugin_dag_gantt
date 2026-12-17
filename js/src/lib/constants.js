@@ -8,6 +8,8 @@
 
 export const API_URL = '/dag-gantt-plugin/api/runs';
 
+import { DAY_END_HOUR_DEFAULT } from './time.js';
+
 // Palette officielle Airflow 3 (verifiee dans le bundle UI :
 // {failed:'failed.solid', planned:'stone.solid', queued:'queued.solid',
 //  running:'running.solid', success:'success.solid'})
@@ -26,7 +28,7 @@ const STATE_COLOR_BY_STATE = new Map(Object.entries(STATE_COLORS));
 export const stateColor = (state) => STATE_COLOR_BY_STATE.get(state) ?? DEFAULT_COLOR;
 export const STATE_ORDER = ['queued', 'running', 'success', 'failed'];
 
-export const LABEL_WIDTH = 280; // colonne de gauche : 150 px garantis au nom + place pour les badges
+export const LABEL_WIDTH = 350; // colonne de gauche : ~220 px pour le nom avant les badges (plancher 150 px)
 export const BAR_HEIGHT = 14;
 export const BAR_GAP = 3;
 export const ROW_HEIGHT = BAR_HEIGHT + BAR_GAP; // pas vertical d'une lane (px)
@@ -54,6 +56,34 @@ export const PANEL_TABS = [
   { key: 'filters', label: 'Filtres', icon: '🔍' },
   { key: 'view', label: 'Affichage', icon: '⚙️' },
 ];
+
+// Borne de journée, en heure **locale de fin** : la page du jour J couvre `[J-1 h, J h)`.
+// Chaînes et non nombres : `<select>` rend et renvoie des chaînes, la valeur voyage donc telle
+// quelle de l'URL au sélecteur (conversion chiffrée dans `parseDayEndHour`).
+//
+// Les heures 1 à 3 sont volontairement absentes : c'est la fenêtre où le passage à l'heure d'été
+// supprime ou duplique une heure à Paris, et `new Date(y, m-1, d, 2)` y rend une valeur élastique.
+// 24 (minuit du lendemain) = la journée calendaire, le comportement par défaut.
+export const DAY_END_OPTIONS = [
+  { value: String(DAY_END_HOUR_DEFAULT), label: 'Fin de journée : Minuit' },
+  { value: '19', label: 'Fin de journée : 19:00' },
+  { value: '12', label: 'Fin de journée : 12:00' },
+  { value: '8', label: 'Fin de journée : 08:00' },
+  { value: '7', label: 'Fin de journée : 07:00' },
+  { value: '6', label: 'Fin de journée : 06:00' },
+];
+
+/** Forme chaîne de `DAY_END_HOUR_DEFAULT` : défaut du sélecteur et de l'URL quand elle ne porte
+ *  aucun `?dayend=`. Les comparaisons **chiffrées** passent par `DAY_END_HOUR_DEFAULT` (`time.js`). */
+export const DAY_END_DEFAULT = String(DAY_END_HOUR_DEFAULT);
+
+// Repères fixes de l'axe. La frontière UTC est en `fg`, le token de contraste maximum du thème
+// (quasi-noir en clair, quasi-blanc en sombre) : ce bundle n'écrit **aucun** hex, les couleurs
+// viennent du design system d'Airflow (README §2.3) — un hex « noir » serait invisible en thème
+// sombre, exactement là où le repère sert le plus.
+export const UTC_LINE_WIDTH = '1px';
+export const UTC_LINE_COLOR = 'fg';
+export const MARK_LINE_HEIGHT = '5px';
 
 
 export const NBSP = '\u00a0';

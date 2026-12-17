@@ -8,6 +8,7 @@ import { HasSearchParams, Router } from '../lib/host';
    au premier rendu, au lieu d'un paramètre qui s'évapore en silence. */
 const URL_FIELDS = Object.entries({
   date: (q) => q.date,
+  dayend: (q) => q.dayend,
   q: (q) => q.q,
   tag: (q) => q.tag,
   state: (q) => q.state,

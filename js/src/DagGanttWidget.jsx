@@ -21,11 +21,20 @@
  *   (`() => readInitialView(...)`, appelé une fois) et chaque état reçoit une valeur déjà lue.
  */
 import React, { useState, useMemo, useCallback } from 'react';
-import { buildTicks, computeWindow, fmtSpanShort } from './lib/time';
+import {
+  buildMarks,
+  buildTicks,
+  computeWindow,
+  currentWindowDate,
+  dayWindow,
+  fmtSpanShort,
+  utcMidnights,
+} from './lib/time';
+import { DAY_END_DEFAULT } from './lib/constants';
 import { buildGroups } from './lib/grouping';
 import {
-  binHint, buildGroupingInputs, buildItemsByDag, buildRows, buildTipIndex, filterRuns,
-  listStates, listTags, mergeLegendStates, readInitialView, resolveBinMs,
+  binHint, buildGroupingInputs, buildItemsByDag, buildRows, buildTipIndex, dayBoundsLabel, dayEndHint,
+  dayEndOptions, filterRuns, listStates, listTags, mergeLegendStates, readInitialView, resolveBinMs,
   stateCounts as countStates, summaryLabel, summaryTitle, viewToQuery, windowChipTitle,
 } from './lib/view';
 import { Box, VStack, useNavigateSafe } from './lib/host';
@@ -45,9 +54,31 @@ const DagGanttWidget = () => {
   // réécrites dans l'URL, voir `viewToQuery`).
   const [view0] = useState(() => readInitialView(readInitialQuery()));
 
-  const [date, setDate] = useState(view0.date);
-  // Runs de la journée + rafraîchissement + horloge (voir hooks/useRuns).
-  const { data, loading, error, refresh, now, nowQ } = useRuns(date);
+  /* Deux réglages peuvent rester « non choisies », auquel cas ils suivent le contexte :
+     - la **date** : sans `?date=`, c'est la date de la fenêtre qui contient l'instant courant ;
+     - la **fin de journée** : sans `?dayend=`, c'est minuit, la journée calendaire.
+     Le choix explicite (URL ou clic) reprend la main et ne bouge plus. */
+  const [dateChoice, setDateChoice] = useState(view0.date);
+  const [dayEndChoice, setDayEndChoice] = useState(view0.dayEnd);
+
+  /* La borne vit dans l'URL et nulle part ailleurs : pas de réglage d'instance caché derrière, donc
+     un lien partagé dit tout de ce qui était dessiné (`viewToQuery` écrit `dayend` dès qu'il n'est
+     plus à minuit). Le serveur, lui, ne voit que deux instants. */
+  const dayEnd = dayEndChoice || DAY_END_DEFAULT;
+
+  /* Date « par défaut » figée à la fenêtre courante : recalculée quand la borne change, jamais à
+     chaque rendu — sinon la page changerait de jour d'elle-même à l'heure de coupure, pendant qu'on
+     la regarde. */
+  const autoDate = useMemo(() => currentWindowDate(dayEnd), [dayEnd]);
+  const date = dateChoice || autoDate;
+  const setDate = useCallback((next) => setDateChoice(next), []);
+
+  /* La journée = deux instants locaux, plus un `dayStart + 24 h` : c'est ce qui fait qu'une journée
+     de changement d'heure et une borne à 19 h tombent juste. `useRuns` transmet ces bornes à l'API. */
+  const day = useMemo(() => dayWindow(date, dayEnd), [date, dayEnd]);
+
+  // Runs de la fenêtre + rafraîchissement + horloge (voir hooks/useRuns).
+  const { data, loading, error, refresh, now, nowQ } = useRuns(date, day);
 
   // Filtres client-side
   const [nameFilter, setNameFilter] = useState(view0.nameFilter);
@@ -81,6 +112,7 @@ const DagGanttWidget = () => {
   useUrlSync(
     viewToQuery({
       date,
+      dayEnd: dayEndChoice, // '' = minuit, la journée calendaire : rien à écrire dans l'URL
       nameFilter,
       tagFilter,
       stateFilter,
@@ -138,20 +170,35 @@ const DagGanttWidget = () => {
     setCollapsed(() => (allCollapsed ? new Set() : new Set(groupKeys)));
   }, [allCollapsed, groupKeys]);
 
-  // Fenetre affichee : zoom auto sur les runs filtres ou journee complete.
-  const dayStart = useMemo(() => new Date(`${date}T00:00:00`).getTime(), [date]);
+  // Fenetre affichee : zoom auto sur les runs filtres ou journee complete (aux bornes choisies).
+  const dayStart = day.startMs;
 
   // Largeur réelle de la zone de temps : sait quelles barres peuvent afficher leur durée.
   const { chartRef, chartWidth } = useChartWidth(rows.length > 0);
   const { windowStart, windowSpan, zoomed } = useMemo(
-    () => computeWindow(filtered, dayStart, zoomAuto, nowQ),
-    [filtered, dayStart, zoomAuto, nowQ]
+    () => computeWindow(filtered, day, zoomAuto, nowQ),
+    [filtered, day, zoomAuto, nowQ]
   );
 
-  // Graduations adaptatives : palier choisi pour <= MAX_TICKS traits, aligne sur minuit local.
+  // Graduations adaptatives : palier choisi pour <= MAX_TICKS traits, aligne sur la borne de journée.
   const ticks = useMemo(
     () => buildTicks({ windowStart, windowSpan, dayStart }),
     [dayStart, windowStart, windowSpan]
+  );
+
+  // Repères fixes, calculés sur la fenêtre **affichée** (elle peut être zoomée) : les crans de 4 h
+  // locaux qui ne sont pas déjà une graduation étiquetée, et le minuit UTC tombant dans la fenêtre —
+  // la frontière qui faisait disparaître les runs du petit matin. Une occurrence calée sur le bord
+  // gauche est écartée : un navigateur en UTC *commence* sa journée à 00h UTC, le bord est déjà le
+  // repère, et son libellé doublerait celui de la graduation « 00h ».
+  const marks = useMemo(
+    () => buildMarks({ windowStart, windowSpan, ticks }),
+    [windowStart, windowSpan, ticks]
+  );
+  const utcMidnightMs = useMemo(
+    () =>
+      utcMidnights(windowStart, windowStart + windowSpan).filter((t) => t !== windowStart),
+    [windowStart, windowSpan]
   );
 
   // ---- Ce qu'on dessine : items (runs isolés + buckets) ----
@@ -166,6 +213,13 @@ const DagGanttWidget = () => {
 
   // Clé -> item : le texte du tooltip n'est construit que pour la barre survolée.
   const tipItems = useMemo(() => buildTipIndex(itemsByDag), [itemsByDag]);
+
+  /* Les bornes réellement affichées, vides sur une journée calendaire : c'est ce qui rappel que
+     « le 9 » désigne alors la FIN de la fenêtre (voir `dayBoundsLabel`). */
+  const dayLabel = useMemo(
+    () => dayBoundsLabel({ dayStart: day.startMs, dayEnd: day.endMs, dayEndHour: dayEnd }),
+    [day, dayEnd]
+  );
 
   // Un seul tooltip pour tout le Gantt, piloté par délégation (voir hooks/useHoverTip).
   const { tip, onChartMouseOver, onChartMouseLeave } = useHoverTip(tipItems);
@@ -197,6 +251,12 @@ const DagGanttWidget = () => {
           ribbon={ribbon}
           date={date}
           setDate={setDate}
+          maxDate={autoDate}
+          dayEnd={dayEnd}
+          setDayEnd={setDayEndChoice}
+          dayEndOptions={dayEndOptions(dayEnd)}
+          dayEndTitle={dayEndHint(dayEnd)}
+          dayLabel={dayLabel}
           loading={loading}
           error={error}
           nameFilter={nameFilter}
@@ -227,9 +287,9 @@ const DagGanttWidget = () => {
           toggleCollapseAll={toggleCollapseAll}
           onRefresh={refresh}
           summaryLabel={summaryLabel(filtered.length, mergedCount)}
-          summaryTitle={summaryTitle({ windowStart, windowSpan, zoomed, mergedCount, binMs })}
+          summaryTitle={summaryTitle({ windowStart, windowSpan, zoomed, mergedCount, binMs, dayLabel })}
           windowChipLabel={fmtSpanShort(windowSpan)}
-          windowChipTitle={windowChipTitle({ windowStart, windowSpan, zoomAuto })}
+          windowChipTitle={windowChipTitle({ windowStart, windowSpan, zoomAuto, dayLabel })}
         />
 
         <GanttChart
@@ -243,13 +303,17 @@ const DagGanttWidget = () => {
           tagRank={tagRank}
           itemsByDag={itemsByDag}
           date={date}
+          dayStart={day.startMs}
+          dayEnd={day.endMs}
+          dayLabel={dayLabel}
           ticks={ticks}
+          marks={marks}
+          utcMidnightMs={utcMidnightMs}
           chartRef={chartRef}
           now={now}
           windowStart={windowStart}
           windowSpan={windowSpan}
           chartWidth={chartWidth}
-          dayStart={dayStart}
           onChartMouseOver={onChartMouseOver}
           onChartMouseLeave={onChartMouseLeave}
           onChartClick={onChartClick}

@@ -2,7 +2,7 @@ import React from 'react';
 import { Select } from './Select';
 import { BIN_OPTIONS } from '../lib/aggregation';
 import { NBSP, PANEL_TABS, SORT_OPTIONS, stateColor } from '../lib/constants';
-import { shiftDate, todayLocal } from '../lib/time';
+import { shiftDate } from '../lib/time';
 import { clip } from '../lib/tipText';
 import { Box, Button, Flex, HStack, Input, Spacer, Text, VStack } from '../lib/host';
 
@@ -32,38 +32,50 @@ const Field = ({ label = NBSP, title, children }) => (
   </VStack>
 );
 
-/* Navigation de journée : ⬅️ / date / ➡️. Le jour suivant reste interdit à partir d'aujourd'hui
-   — le Gantt n'a rien à montrer sur une journée qui n'a pas encore eu lieu. */
-const DateNav = ({ date, setDate }) => (
-  <HStack gap={1}>
-    <Button
-      size="sm"
-      variant="outline"
-      onClick={() => setDate((d) => shiftDate(d, -1))}
-      title="Jour précédent"
-      aria-label="Jour précédent"
-    >
-      ⬅️
-    </Button>
-    <Input
-      type="date"
-      size="sm"
-      width="auto"
-      value={date}
-      onChange={(e) => setDate(e.target.value)}
-    />
-    <Button
-      size="sm"
-      variant="outline"
-      onClick={() => setDate((d) => shiftDate(d, 1))}
-      disabled={!date || date >= todayLocal()}
-      title={date >= todayLocal() ? "Aujourd'hui : pas de date future" : 'Jour suivant'}
-      aria-label="Jour suivant"
-    >
-      ➡️
-    </Button>
-  </HStack>
-);
+/* Navigation de journée : ⬅️ / date / ➡️. Le jour suivant reste interdit à partir de la dernière
+   fenêtre — le Gantt n'a rien à montrer sur une période qui n'a pas encore eu lieu. Cette «
+   dernière fenêtre » n'est pas la date du jour quand la journée se coupe à 19 h (à 20:30, la page
+   en cours est celle ouverte ce soir) : d'où `maxDate`, fourni par le conteneur. */
+const DateNav = ({ date, setDate, maxDate, dayLabel }) => {
+  const latest = !maxDate || date >= maxDate;
+  return (
+    <HStack gap={1}>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => setDate(shiftDate(date, -1))}
+        title="Jour précédent"
+        aria-label="Jour précédent"
+      >
+        ⬅️
+      </Button>
+      <Input
+        type="date"
+        size="sm"
+        width="auto"
+        value={date}
+        onChange={(e) => setDate(e.target.value)}
+      />
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => setDate(shiftDate(date, 1))}
+        disabled={!date || latest}
+        title={latest ? "La fenêtre en cours est la plus récente" : 'Jour suivant'}
+        aria-label="Jour suivant"
+      >
+        ➡️
+      </Button>
+      {/* La date du sélecteur désigne la **fin** de la fenêtre quand la journée ne tombe pas à
+          minuit : sans les bornes à côté, « le 9 » se lirait encore « la journée du 9 ». */}
+      {dayLabel && (
+        <Text fontSize="11px" color="fg.muted" whiteSpace="nowrap" data-gk-ui="day-bounds">
+          {dayLabel}
+        </Text>
+      )}
+    </HStack>
+  );
+};
 
 /* Puce de filtre actif : libellé + valeur + ✕ qui remet la valeur à vide. Visible tant que
    le filtre est actif, masquée sinon — jamais démontée : une vue filtrée doit rester
@@ -223,6 +235,10 @@ const RibbonViewPanel = ({
   bin,
   setBin,
   binTitle,
+  dayEnd,
+  setDayEnd,
+  dayEndOptions,
+  dayEndTitle,
   zoomAuto,
   setZoomAuto,
   grouped,
@@ -265,6 +281,9 @@ const RibbonViewPanel = ({
       >
         {zoomAuto ? '🔍 Zoom auto' : '🕐 Journée complète'}
       </Button>
+    </Field>
+    <Field label="Fin de journée">
+      <Select value={dayEnd} onChange={setDayEnd} options={dayEndOptions} title={dayEndTitle} />
     </Field>
     <Field label="Regroupement">
       <HStack gap={1}>
@@ -314,6 +333,12 @@ export const ControlRibbon = ({
   ribbon,
   date,
   setDate,
+  maxDate,
+  dayEnd,
+  setDayEnd,
+  dayEndOptions,
+  dayEndTitle,
+  dayLabel,
   loading,
   error,
   nameFilter,
@@ -356,7 +381,7 @@ export const ControlRibbon = ({
       {/* Ligne permanente : titre, date, onglets, statut — visible même ruban replié. */}
       <HStack gap={3} flexWrap="wrap">
         <Text fontSize="xl" fontWeight="bold">📊 Global Dag Gantt</Text>
-        <DateNav date={date} setDate={setDate} />
+        <DateNav date={date} setDate={setDate} maxDate={maxDate} dayLabel={dayLabel} />
         {/* Onglets fabriqués avec les composants déjà sûrs de l'hôte (pas de Tabs
             Chakra dont la présence n'est pas garantie — même garde-fou que NativeSelect). */}
         <HStack gap={1} role="tablist" data-gk-ui="tabs" aria-label="Catégories de contrôles">
@@ -454,6 +479,10 @@ export const ControlRibbon = ({
         bin={bin}
         setBin={setBin}
         binTitle={binTitle}
+        dayEnd={dayEnd}
+        setDayEnd={setDayEnd}
+        dayEndOptions={dayEndOptions}
+        dayEndTitle={dayEndTitle}
         zoomAuto={zoomAuto}
         setZoomAuto={setZoomAuto}
         grouped={grouped}

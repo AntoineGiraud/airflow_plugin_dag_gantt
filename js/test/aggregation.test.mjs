@@ -28,6 +28,7 @@ const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const DAY_START = Date.parse('2026-11-10T00:00:00');
+const DAY_END = DAY_START + DAY; // journée calendaire : `dayWindow(date, 24)`
 const NOW = Date.parse('2026-11-10T18:00:00');
 const at = (hm, s = 0) => {
   const [h, m] = hm.split(':').map(Number);
@@ -292,22 +293,34 @@ it('barHref : un bucket pointe sur les runs du DAG **de la journee**, sans etat'
     run(2, at('14:02'), at('14:09'), 'failed'),
   ];
   const [item] = bucketize(runs, DAY_START, 5 * MIN, NOW);
-  const url = new URL(`http://h${barHref(item, DAY_START)}`);
+  const url = new URL(`http://h${barHref(item, DAY_START, DAY_END)}`);
   assert.equal(url.pathname, '/dags/ALIVE/runs');
-  // Journee complete : minuit local -> minuit local du lendemain (marge UTC comprise).
+  // Fenêtre affichée : ses deux instants, à l'heure de marge près (voir `DAY_FILTER_MARGIN_MS`).
   assert.equal(url.searchParams.get('run_after_gte'), iso(DAY_START - HOUR));
-  assert.equal(url.searchParams.get('run_after_lte'), iso(DAY_START + DAY + HOUR));
+  assert.equal(url.searchParams.get('run_after_lte'), iso(DAY_END + HOUR));
   assert.equal(url.searchParams.get('state'), null); // plus aucun filtre d'etat
 });
 
+it('barHref : les bornes suivent la fenetre, pas 24 h — une fin de journée à 19 h se respecte', () => {
+  const runs = [run(1, at('14:01'), at('14:02'), 'success'), run(2, at('14:02'), at('14:09'), 'failed')];
+  const [item] = bucketize(runs, DAY_START, 5 * MIN, NOW);
+  // Fenêtre `dayWindow('2026-11-10', 19)` = [09 19:00, 10 19:00) : une journée de 24 h ici, mais
+  // décalée — et le lien doit suivre, sinon le clic ouvre une liste qui cache la barre cliquée.
+  const start = Date.parse('2026-11-09T19:00:00');
+  const end = Date.parse('2026-11-10T19:00:00');
+  const url = new URL(`http://h${barHref(item, start, end)}`);
+  assert.equal(url.searchParams.get('run_after_gte'), iso(start - HOUR));
+  assert.equal(url.searchParams.get('run_after_lte'), iso(end + HOUR));
+});
+
 it('barHref : le filtre ne depend plus de la tranche ni des etats', () => {
-  const mk = (hm, state) => barHref(bucketize([run(1, at(hm), at(hm) + MIN, state)], DAY_START, 5 * MIN, NOW)[0], DAY_START);
-  const bucket = (hm) => barHref(bucketize([run(1, at(hm), at(hm) + MIN, 'success'), run(2, at(hm), at(hm) + 2 * MIN, 'success')], DAY_START, 5 * MIN, NOW)[0], DAY_START);
+  const mk = (hm, state) => barHref(bucketize([run(1, at(hm), at(hm) + MIN, state)], DAY_START, 5 * MIN, NOW)[0], DAY_START, DAY_END);
+  const bucket = (hm) => barHref(bucketize([run(1, at(hm), at(hm) + MIN, 'success'), run(2, at(hm), at(hm) + 2 * MIN, 'success')], DAY_START, 5 * MIN, NOW)[0], DAY_START, DAY_END);
   assert.equal(bucket('00:01'), bucket('23:00')); // une seule journee -> une seule URL
   assert.match(mk('14:00'), /\/dags\/ALIVE\/runs\/run_1$/); // run unique : grille du run
 });
 
-it('barHref : sans dayStart, repli sur les bornes de la barre', () => {
+it('barHref : sans fenetre de journée, repli sur les bornes de la barre', () => {
   const [item] = bucketize([run(1, at('14:01'), at('14:05'), 'success'), run(2, at('14:02'), at('14:06'), 'success')], DAY_START, 5 * MIN, NOW);
   const url = new URL(`http://h${barHref(item)}`);
   assert.equal(url.searchParams.get('run_after_gte'), iso(at('14:01')));
@@ -318,14 +331,14 @@ it('barHref : bucket sans run_id connu = liste bombee, pas un lien casse', () =>
   const runs = [run(1, at('14:01'), at('14:02')), run(2, at('14:02'), at('14:03'))];
   const [item] = bucketize(runs, DAY_START, 5 * MIN, NOW);
   const broken = { ...item, kind: 'run', run: { dag_id: item.dagId } }; // run sans run_id
-  assert.match(barHref(broken, DAY_START), /^\/dags\/ALIVE\/runs\?run_after_gte=/);
+  assert.match(barHref(broken, DAY_START, DAY_END), /^\/dags\/ALIVE\/runs\?run_after_gte=/);
 });
 
 it('barHref : bucket monotone = meme URL qu\'un bucket mixte', () => {
   const runs = [run(1, at('14:01'), at('14:02'), 'success'), run(2, at('14:02'), at('14:03'), 'success')];
   const [item] = bucketize(runs, DAY_START, 5 * MIN, NOW);
-  const want = new URL(`http://h/dags/ALIVE/runs?run_after_gte=${iso(DAY_START - HOUR)}&run_after_lte=${iso(DAY_START + DAY + HOUR)}`);
-  const got = new URL(`http://h${barHref(item, DAY_START)}`);
+  const want = new URL(`http://h/dags/ALIVE/runs?run_after_gte=${iso(DAY_START - HOUR)}&run_after_lte=${iso(DAY_END + HOUR)}`);
+  const got = new URL(`http://h${barHref(item, DAY_START, DAY_END)}`);
   assert.equal(got.pathname, want.pathname);
   assert.deepEqual([...got.searchParams.entries()], [...want.searchParams.entries()]);
 });

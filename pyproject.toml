@@ -82,6 +82,10 @@ path = "hatch_build.py"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# `src` en tête de `sys.path` : sans cette ligne, un `pytest` lancé dans le dépôt importe le paquet
+# **installé** dans le venv (une vieille wheel) et fait échouer des tests qui passent — vérifié le
+# 09/12 : `ImportError: cannot import name '_window'` sur un `api.py` pourtant présent dans `src`.
+pythonpath = ["src"]
 
 [tool.ruff]
 line-length = 100

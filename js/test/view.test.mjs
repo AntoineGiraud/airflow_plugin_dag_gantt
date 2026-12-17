@@ -13,14 +13,17 @@
  */
 import assert from 'node:assert/strict';
 import { BIN_OPTIONS } from '../src/lib/aggregation.js';
-import { DEFAULT_SORT, SORT_OPTIONS } from '../src/lib/constants.js';
-import { fmtClock, todayLocal } from '../src/lib/time.js';
+import { DAY_END_OPTIONS, DEFAULT_SORT, SORT_OPTIONS } from '../src/lib/constants.js';
+import { fmtClock, fmtDayShort, todayLocal } from '../src/lib/time.js';
 import {
   binHint,
   buildGroupingInputs,
   buildItemsByDag,
   buildRows,
   buildTipIndex,
+  dayBoundsLabel,
+  dayEndHint,
+  dayEndOptions,
   DEFAULT_BIN,
   filterRuns,
   hasLiveRuns,
@@ -186,13 +189,16 @@ assert.equal(index.get(items[0].key), items[0], 'l\'index du tooltip pointe sur 
 
 /* ------------------------------- URL partageable ⇄ vue ------------------------------- */
 
-// Une URL vide donne la vue par défaut, et RIEN d'autre : ces quatre valeurs sont ce que voit
-// un collègue à qui l'on envoie le lien sans paramètre.
+// Une URL vide donne la vue par défaut, et RIEN d'autre : ces valeurs sont ce que voit un collègue
+// à qui l'on envoie le lien sans paramètre. `date` et `dayEnd` sont **vides** : ce sont les deux
+// seuls réglages qui restent non choisies, pour suivre le contexte (fenêtre courante, journée
+// calendaire) — le conteneur les résout, voir `currentWindowDate` et `DAY_END_DEFAULT`.
 const empty = readInitialView(new URLSearchParams(''));
 assert.deepEqual(
   empty,
   {
-    date: todayLocal(),
+    date: '',
+    dayEnd: '',
     nameFilter: '',
     tagFilter: '',
     stateFilter: [],
@@ -219,6 +225,27 @@ assert.deepEqual([...loaded.collapsed], ['a', 'b'], 'groupes repliés relus comm
 assert.equal(loaded.zoomAuto, false, '?zoom=day = journée complète');
 assert.equal(loaded.grouped, false, '?group=0 = liste plate');
 assert.equal(loaded.bin, '15m', 'tranche fixe relue');
+assert.equal(loaded.dayEnd, '', 'aucune borne dans cette URL = minuit, la journée calendaire');
+
+// `?dayend=` : l'heure de fin de journée voyage en chaîne (la forme du `<select>`), et une valeur
+// hors 1..24 ne traverse pas jusqu'au sélecteur — elle retombe sur le défaut.
+assert.equal(readInitialView(new URLSearchParams('dayend=19')).dayEnd, '19', 'borne relue');
+assert.equal(readInitialView(new URLSearchParams('dayend=0')).dayEnd, '', '0 n\'est pas une heure de fin');
+assert.equal(readInitialView(new URLSearchParams('dayend=25')).dayEnd, '', '25 hors bornes');
+assert.equal(readInitialView(new URLSearchParams('dayend=nuit')).dayEnd, '', 'non chiffré = pas un choix');
+
+// La borne n'existe **que** dans l'URL : ce qu'elle ne dit pas n'existe pour personne. Elle s'écrit
+// donc dès qu'on quitte minuit, et un « Minuit » explicite n'a rien à y écrire — il EST le défaut.
+const chosen = { ...empty, date: '2026-11-10', dayEnd: '' };
+assert.equal(viewToQuery(chosen).dayend, '', 'borne par défaut = rien à écrire dans l\'URL');
+assert.equal(viewToQuery({ ...chosen, dayEnd: '24' }).dayend, '', 'Minuit choisi à la main = le défaut, toujours rien');
+assert.equal(viewToQuery({ ...chosen, dayEnd: '12' }).dayend, '12', 'une borne choisie se partage');
+const shared = new URLSearchParams(viewToQuery({ ...chosen, dayEnd: '19' }));
+assert.equal(
+  readInitialView(shared).dayEnd,
+  '19',
+  'aller/retour complet : un lien partagé arrive avec sa borne'
+);
 
 // Valeur inconnue = repli sur le défaut, jamais une valeur qui traverserait jusqu'au sélecteur.
 assert.equal(readInitialView(new URLSearchParams('sort=nimporte-quoi')).sortKey, DEFAULT_SORT, 'tri inconnu = tri par défaut');
@@ -234,11 +261,15 @@ assert.ok(BIN_OPTIONS.some((o) => o.value === readInitialView(new URLSearchParam
 // paramètre dans l'URL (sinon le lien de partage ressemble à ?date=…&sort=first&bin=auto…).
 assert.deepEqual(
   viewToQuery(empty),
-  { date: '', q: '', tag: '', state: '', sort: '', zoom: '', bin: '', group: '', stages: '', collapsed: '' },
+  {
+    date: '', dayend: '', q: '', tag: '', state: '', sort: '', zoom: '', bin: '', group: '',
+    stages: '', collapsed: '',
+  },
   'vue par défaut = URL propre'
 );
 assert.deepEqual(viewToQuery(loaded), {
   date: '2026-11-02',
+  dayend: '', // aucune borne dans cette URL : c'est minuit, donc rien à écrire
   q: 'nuit', // l'aiguille est tronquée avant d'être écrite
   tag: 'nuit',
   state: 'failed,running',
@@ -265,6 +296,26 @@ assert.deepEqual(viewToQuery(roundTrip), viewToQuery(loaded), 'réécrire la mê
 assert.ok(binHint('auto').includes('30 min maximum'), 'auto explique sa granularité');
 assert.equal(binHint('off'), 'Une barre par run : aucune agrégation.');
 assert.equal(binHint('15m'), 'Une barre par tranche de 15 min ; rouge dès qu\'un run du bucket a échoué.');
+
+// Bornes de journée : l'infobulle dit le métier, et les bornes réelles n'apparaissent que quand la
+// journée ne tombe plus à minuit — sinon le titre serait plus bavard que necessary.
+assert.match(dayEndHint('24'), /journée calendaire/, 'minuit s\'explique comme la journée calendaire');
+assert.match(dayEndHint('19'), /19:00 de la veille/, '19 h dit ce que couvre une page');
+assert.equal(dayBoundsLabel({ dayStart: DAY_START, dayEnd: DAY_START + 24 * H, dayEndHour: '24' }), '', 'borne à minuit = pas de libellé de bornes');
+const bounds = dayBoundsLabel({ dayStart: DAY_START - 5 * H, dayEnd: DAY_START + 19 * H, dayEndHour: '19' });
+assert.match(bounds, /→/, 'les deux bornes, dans l\'ordre');
+// Les heures passent par `toLocaleTimeString` (comme tout le Gantt) : on compare aux mêmes
+// formateurs, jamais à « 19:00 » en dur — un hôte en-US affiche « 07:00 PM ».
+assert.ok(bounds.startsWith(fmtDayShort(DAY_START - 5 * H)), 'la borne de droite est datée, pas seulement horodatée');
+assert.ok(bounds.endsWith(`${fmtClock(DAY_START + 19 * H)}`), 'et se termine à l\'heure choisie');
+assert.notEqual(bounds, '', 'une borne décalée se dit');
+
+// Le `<select>` doit toujours contenir sa propre valeur, sinon il s'affiche vide alors que la vue
+// est juste : une borne écrite à la main dans l'URL (17 h), hors de la liste proposée, reçoit son option.
+assert.equal(dayEndOptions('19'), DAY_END_OPTIONS, 'une borne proposée ne change pas la liste');
+const with17 = dayEndOptions('17');
+assert.ok(with17.some((o) => o.value === '17'), 'la valeur de l\'URL rejoint les options');
+assert.ok(with17.length === DAY_END_OPTIONS.length + 1, 'et n\'en déplace aucune');
 assert.equal(summaryLabel(1, 0), '1 run', 'un seul run reste au singulier');
 assert.equal(summaryLabel(1270, 0), '1270 runs', 'sans fusion, rien de plus à dire');
 assert.equal(summaryLabel(1270, 1097), '1270 runs · 1097 fusionnés');

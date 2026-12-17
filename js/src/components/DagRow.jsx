@@ -19,6 +19,7 @@ export const DagRow = React.memo(function DagRow({
   windowSpan,
   chartWidth,
   dayStartMs,
+  dayEndMs,
 }) {
   const { packed, lanes } = useMemo(() => packLanes(items, MAX_LANES), [items]);
   const height = lanes * ROW_HEIGHT + 2;
@@ -53,7 +54,7 @@ export const DagRow = React.memo(function DagRow({
       </Box>
       <Box position="relative" flex="1" height={`${height}px`}>
         {packed.map((item) => (
-          <Bar key={item.key} item={item} windowStart={windowStart} windowSpan={windowSpan} chartWidth={chartWidth} dayStartMs={dayStartMs} />
+          <Bar key={item.key} item={item} windowStart={windowStart} windowSpan={windowSpan} chartWidth={chartWidth} dayStartMs={dayStartMs} dayEndMs={dayEndMs} />
         ))}
       </Box>
     </Flex>

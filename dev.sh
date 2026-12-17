@@ -7,11 +7,22 @@
 #   ./dev.sh py      .py dans site-packages + restart api-server (~6 s)
 #   ./dev.sh all     js + py
 #   ./dev.sh full    ./build.sh + astro dev restart (~20 s) ← LA VÉRITÉ (image rebuildée)
+#   ./dev.sh whl     wheel construite ici + installée dans le conteneur qui tourne (~20 s)
+#                    ← teste LE PAQUET (entry point, `static/`, version), pas des fichiers
+#                    copiés à la main. Jetable aussi : `astro dev restart` remet la wheel de l'image.
+#                    --container <nom> : autre conteneur que l'api-server astro (ex. un conteneur
+#                    Airflow maison) ; --venv : installe dans ./.venv du dépôt ;
+#                    --no-restart : installe sans relancer (pour restart soi-même les 4 procs).
+#                    C'est ce qu'on utilise pour tester une version AVANT toute publication (l'image,
+#                    elle, ne connait que `COPY dist/`).
 #   ./dev.sh url     URL directe de l'api-server (le port change à chaque restart)
 #   ./dev.sh api     GET /api/runs en JSON lisible
 #   ./dev.sh logs    logs de l'api-server
+#   ./dev.sh seed    échantillon de runs de démonstration dans la base du conteneur ciblé
+#                    (~6 s, ~100 DAGs, ~480 runs/jour sur 14 jours) — voir tools/seed_gantt_demo.py.
+#                    Options passées telles quelles : --days N | --report | --purge.
 #
-# ⚠️ `js`/`py` écrivent dans le conteneur : c'est **jetable**. `astro dev restart|kill`,
+# ⚠️ `js`/`py` écrivent dans le conteneur : c'est **jetable** — `astro dev restart|kill`,
 #    un rebuild d'image ou un `docker cp` concurrent écrasent tout ; le paquet installé
 #    vient de la wheel. Valider pour de vrai avec `./dev.sh full` avant de committer.
 #    Cas vérifié : un `dev.sh js` donné APRÈS le dernier `./build.sh` voit son correctif
@@ -43,19 +54,51 @@ api_container() {
   return 1
 }
 
+# Drapeaux, acceptes n'importe où dans la ligne : `--container <nom>` (sinon l'api-server astro de
+# CE projet) et `--venv` (le .venv du dépôt, pour pytest/ty sur le paquet packagé).
+CONTAINER=${DEV_CONTAINER:-}
+VENV=0
+RESTART=1
+ARGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --container) CONTAINER=${2:-}; shift ;;
+    --container=*) CONTAINER=${1#*=} ;;
+    --venv) VENV=1 ;;
+    --no-restart) RESTART=0 ;;
+    *) ARGS+=("$1") ;;
+  esac
+  shift
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
+
 CMD=${1:-js}
 if [ "$CMD" = "help" ] || [ "$CMD" = "-h" ] || [ "$CMD" = "--help" ]; then
-  sed -n '2,24p' "$0"
+  sed -n "2,35p" "$0"
   exit 0
 fi
 
-C=$(api_container) || die "pas d'api-server astro dev pour $PWD — lancer \`astro dev start\`"
+if [ "$CMD" = whl ] && [ "$VENV" = 1 ]; then
+  C=""  # `whl --venv` n'a rien a pousser dans un conteneur
+elif [ -n "$CONTAINER" ]; then
+  C=$(docker ps --format '{{.Names}}' | grep -m1 -- "$CONTAINER") \
+    || die "pas de conteneur courant correspondant à « $CONTAINER » (docker ps)"
+else
+  C=$(api_container) || die "pas d'api-server astro dev pour $PWD — lancer \`astro dev start\` ou donner \`--container <nom>\`"
+fi
 
 site_pkgs() {
   docker exec "$C" python -c "import ${PKG} as p, pathlib; print(pathlib.Path(p.__file__).parent)"
 }
 
-SP=$(site_pkgs) || die "paquet ${PKG} absent de ${C} — \`./dev.sh full\`"
+SP=""
+case "$CMD" in
+  # `whl` n'en a pas besoin (et ne doit pas en avoir besoin : installer le paquet dans un conteneur
+  # qui ne l'a pas est justement le cas d'usage).
+  js | watch | py | all)
+    SP=$(site_pkgs) || die "paquet ${PKG} absent de ${C} — \`./dev.sh full\` (ou \`whl\`)"
+    ;;
+esac
 
 push_bundle() {
   [ -f js/dist/$BUNDLE ] || die "js/dist/$BUNDLE absent — \`cd js && bun run build\`"
@@ -114,9 +157,54 @@ case "$CMD" in
     time build_js; push_bundle
     "$0" py "${2:-}"
     ;;
+  seed)
+    # Le script part dans le conteneur et s'y exécute : c'est là qu'il trouve l'Airflow, l'AIRFLOW_HOME
+    # et l'URL de base qu'on veut peupler — rien à reconnecter ici.
+    [ -f tools/seed_gantt_demo.py ] || die "tools/seed_gantt_demo.py absent"
+    docker cp tools/seed_gantt_demo.py "$C:/tmp/seed_gantt_demo.py"
+    # `${@:2}` : `$1` est encore « seed », le script ne veut que les options qui suivent.
+    docker exec "$C" python /tmp/seed_gantt_demo.py "${@:2}"
+    echo "  base peuplée — ./dev.sh seed --purge pour retirer l'échantillon (mêmes drapeaux --container)"
+    ;;
   full)
     ./build.sh
     astro dev restart
+    ;;
+  whl)
+    time ./build.sh
+    WHEEL=$(ls -1t dist/*.whl 2>/dev/null | head -1)
+    [ -n "$WHEEL" ] || die "aucune wheel dans dist/ — ./build.sh a échoué ?"
+    if [ "$VENV" = 1 ]; then
+      [ -x .venv/bin/python ] || die ".venv absent — lancer \`uv sync\`"
+      # --reinstall : la version ne bouge pas entre deux essais du meme commit, sinon pip ne fait rien.
+      uv pip install --python .venv/bin/python --no-deps --no-index --reinstall "$WHEEL"
+      echo "  $WHEEL → .venv (pytest/ty voient desormais le paquet installe, static/ compris)"
+      echo "  ⚠ le paquet n'est plus en editable ici : un \`uv sync\` le remet en editable."
+      exit 0
+    fi
+    # La wheel entre par stdin et non par `docker cp` : cp ecrit en root dans /tmp, et le `rm` final
+    # en utilisateur airflow echouerait (« Operation not permitted », constate).
+    docker exec -i "$C" sh -c "cat > /tmp/$(basename "$WHEEL")" < "$WHEEL"
+    # pip d'abord, uv en repli : les images astro ont pip, d'autres images n'ont que uv.
+    # --no-deps : apache-airflow est deja dans l'image, on n'y touche pas.
+    # --force-reinstall / --reinstall : sans eux, reinstaller la MEME version est un no-op.
+    docker exec "$C" sh -c "
+      set -e
+      W=/tmp/$(basename "$WHEEL")
+      if python -m pip --version >/dev/null 2>&1; then
+        python -m pip install --no-deps --no-index --force-reinstall \"\$W\"
+      else
+        uv pip install --python \"\$(command -v python)\" --no-deps --no-index --reinstall \"\$W\"
+      fi
+      rm -f \"\$W\"
+    "
+    if [ "$RESTART" = 1 ]; then
+      docker restart "$C" >/dev/null
+      wait_ready
+      echo "  → $(host_url)"
+    else
+      echo "  installé sans restart — le plugin n'est recharge qu'au demarrage du processus"
+    fi
     ;;
   url)
     host_url
@@ -132,7 +220,7 @@ case "$CMD" in
     shift; docker logs -f --tail 100 "$C" "$@"
     ;;
   -h|--help|help)
-    sed -n '2,24p' "$0"
+    sed -n "2,35p" "$0"
     ;;
   *)
     die "commande inconnue: $CMD (voir ./dev.sh help)"

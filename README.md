@@ -11,9 +11,16 @@ Il se distribue comme un **vrai paquet pip**, découvert automatiquement par Air
 La ligne de temps **zoome automatiquement sur les runs filtrés** (minimum 3 h, graduations
 adaptatives, journée complète à la demande) ; la légende fait aussi office de **filtre multi-états**
 et l'état de la vue — date, recherche, tag, états, tri, zoom, groupement, **granularité
-d'agrégation** — voyage dans l'**URL** : un simple copier-coller partage exactement la même image de
-la plateforme.
+d'agrégation**, **heure de fin de journée** — voyage dans l'**URL** : un simple copier-coller partage
+exactement la même image de la plateforme.
 
+- **Une journée = deux instants, pas « minuit → minuit en UTC »** : la page du jour J couvre
+  `[J-1 à H, J à H)` en **heure locale de celui qui regarde**, `H` étant réglable (minuit par défaut,
+  `19:00` pour une prod de journée : la veille au soir reste avec la journée de travail). Le serveur
+  ne raisonne plus jamais en « jours », il reçoit des bornes — explication complète en §2.4 ;
+- **Une ligne `00h UTC` traverse le graphique** : la frontière du jour universel, celle contre
+  laquelle on compare les heures `run_after` d'Airflow, reste trouvable à l'œil quelle que soit la
+  borne choisie ;
 - **Une ligne par DAG**, une barre par **tranche de temps**, positionnée et dimensionnée en temps
   réel ;
 - **Runs agrégés par tranche** (auto selon la fenêtre, ou 1 min / 5 min / 15 min / 30 min / 1 h, ou
@@ -40,7 +47,9 @@ la plateforme.
   (ou une barre en échec) ouvre la liste des runs du DAG **filtrée sur la journée affichée**,
   sans filtre d'état. Tout le reste se lit sur place, au survol.
 
-**En pratique :** menu **Parcourir → Dag Gantt**, choix de la date. C'est tout.
+**En pratique :** menu **Parcourir → Dag Gantt**, choix de la date. C'est tout. L'heure de fin de
+journée se règle dans l'onglet ⚙️ Affichage (`Fin de journée`) et passe dans l'URL, donc dans les
+liens qu'on colle et les pages qu'on met en favori (§2.4).
 
 ---
 
@@ -126,6 +135,54 @@ Un faux plugin de 10 lignes suffirait : un composant, un `index.js` qui fait
 `react_apps = [{"name": "Mon Nom", "bundle_url": "/mon-plugin/mon-widget.js", …}]`.
 **Piège classique** : la clé `globalThis` doit être _exactement_ le `name` du `react_apps`.
 
+### 2.4 La journée : deux instants, pas « 00:00 → 24:00 UTC »
+
+Ce paragraphe existe pour empêcher qu'on réintroduce le bug qu'il décrit. À l'origine, `/api/runs`
+découpait la journée **en UTC** (`[D 00:00Z, D+1 00:00Z)`) pendant que le front dessinait son axe en
+heures **locales** (`new Date('D 00:00:00')` = minuit du navigateur). En hiver (UTC+1), un run parti
+entre 00:00 et 01:00 à Paris appartenait à la journée UTC **de la veille** : renvoyé sur une autre
+page que celle où l'axe l'attendait, il **disparaissait du Gantt** — deux heures de trou en été,
+aucun message, juste une barre en moins. Le seul symptôme visible était un compteur de runs qui ne
+tombait pas d'accord avec l'image.
+
+Ce qui tient aujourd'hui, en trois règles :
+
+1. **Le navigateur est la seule autorité sur l'heure locale.** `dayWindow(date, dayEndHour)`
+   (`js/src/lib/time.js`) renvoie `{ startMs, endMs }`, deux instants. `dayEndHour = 24` redonne la
+   journée calendaire **à la milliseconde près** : quiconque ne touche au réglage voit exactement ce
+   qu'il voyait avant.
+2. **L'API reçoit des instants, plus jamais des « jours »** :
+   `GET /api/runs?start=<ISO avec décalage>&end=<ISO avec décalage>`. Les deux bornes vont ensemble,
+   un instant **sans décalage horaire est rejeté en 400** — deviner un fuseau côté serveur est
+   précisément ce qui est cassé. `?date=YYYY-MM-DD` reste accepté (journée UTC, pour `curl`, les
+   tests et les liens anciens) ; passer les deux, ce sont les bornes qui gagnent.
+3. **La réponse renvoie la fenêtre effective** (`window.start` / `window.end`) et le front dessine
+   dessus : il ne peut plus exister deux référentiels de la journée.
+
+**L'heure de fin de journée** se lit dans l'URL : `?dayend=19`, réglable dans l'onglet ⚙️ Affichage,
+et **rien d'autre** — ni variable d'instance, ni préférence enregistrée dans le navigateur. Ce que
+l'URL ne dit pas n'existe pas : `dayend` absent = `24`, la journée calendaire. La page du jour J
+couvre `[J-1 à H, J à H)`. Heures proposées : **24, 19, 12, 8, 7, 6** —
+et volontairement **pas 1, 2 ni 3** : c'est la fenêtre où le passage à l'heure d'été supprime ou
+duplique une heure à Paris, une borne posée là deviendrait élastique deux fois par an.
+
+Deux conséquences à accepter conscience ouverte :
+
+- **Le fuseau n'est pas dans l'URL.** Un lien partagé montre à celui qui le reçoit **sa** journée,
+  pas la mienne : ce qui voyage est « la journée du 9 », pas « le 9 à Paris ». C'est voulu — sinon
+  partager un lien depuis un poste en UTC-5 ouvrirait une page moitié vide.
+- **Un jour de changement d'heure fait 23 ou 25 heures.** `endMs` vient de `new Date(y, m-1, d, H)`,
+  jamais de `startMs + 86 400 000` : la journée du 29 mars 2026 à Paris fait 23 h, celle du
+  25 octobre 25 h, et la page suivante démarre à la milliseconde où la précédente s'arrête. Une
+  constante `DAY_MS` est exactement ce qu'il ne faut **pas** réécrire ici.
+
+Reste le repère **`00h UTC`** : avec une borne locale, la frontière du jour universel — celle
+contre laquelle on compare les `run_after` de la base — n'est plus au bord de l'écran. Elle est
+dessinée en `2px` de `fg` (token du thème, jamais un hex : §2.3), **étiquetée**, et traverse les
+lignes de DAG sous un calque `pointer-events: none` — elle ne dérobe donc ni le clic ni le survol
+d'une barre. En face, des crans de 4 h alignés sur minuit local, en simple encoche, sautés quand une
+graduation étiquetée occupe déjà la place.
+
 ---
 
 ## 3. Développement local
@@ -162,10 +219,33 @@ Deux moitiés, deux vitesses — c'est ça qui structure le dev (chiffres mesur�
 ./dev.sh js                # ou à la main : bundle (1,2 s) → Ctrl+Shift+R
 ./dev.sh py                # .py → site-packages + restart api-server ; --all = 4 processus
 ./dev.sh full              # ./build.sh + astro dev restart ← LA VÉRITÉ, avant de committer
+./dev.sh whl               # wheel construite ici + installee dans le conteneur qui tourne :
+                           # teste LE PAQUET (--container <nom> / --venv / --no-restart)
 ./dev.sh url               # URL directe de l'api-server (le port change à chaque restart)
 ./dev.sh api 2026-11-09    # le contrat JSON sans ouvrir le navigateur
 ./dev.sh logs              # journal de l'api-server
+./dev.sh seed              # échantillon de runs de démo dans la base visée (--days N / --report / --purge)
 ```
+
+**`./dev.sh seed` — de quoi voir quelque chose.** Trois DAGs de démo ne montrent rien : la valeur de
+la vue est la densité. Le script (`tools/seed_gantt_demo.py`) écrit ~100 DAGs et ~480 runs par jour
+sur quatorze jours — 6 600 lignes en ~7 s, déterministes (aucun `random`), avec ~10 % d'échecs, des
+barres qui chevauchent minuit, et une dizaine de `running` sur la journée en cours. Les noms sont
+inventés (`gantt_collecte_capteurs`, `gantt_edl_par_004`, `gantt_spark_meteo`…) et **un DAG sans
+fichier derrière** : le Gantt les affiche, la page native d'un DAG de démo répond 404. Le tag est
+l'étape du pipeline (`collecte`, `normalisation`, `ingestion`, `spark`, `edl`, `enrich`, `monitoring`),
+ce qui donne huit groupes au groupement par défaut — c'est ce qui ressemble à une plateforme réelle.
+Ne pas ajouter de tag commun à tout l'échantillon : le groupement retient le tag le plus fréquent, une
+marque « démo » partagée par les 100 DAGs écrasait les étapes et fondait la vue en un seul groupe.
+`--purge` efface par la liste des `dag_id`, jamais par un tag.
+
+**`./dev.sh whl` peut installer à côté, pas dessus.** Sur un conteneur dont le `site-packages` n'est
+pas inscriptible, `pip install` se rabat sur `~/.local/lib/pythonX/site-packages` : le paquet de
+l'image reste chargé **aussi**, et comme Airflow enregistre le plugin trouvé en premier (`Plugin
+'dag_gantt' already registered, skipping`), c'est l'ancien qui fournit la route d'UI. Symptôme
+mesuré le 09/12 : `/api/runs` neuf et fonctionnel, `/plugin/dag-gantt` en « Page Not Found », et le
+bundle cherché sous `~/.local` (404). Sur ce type de conteneur, rester sur `./dev.sh js` + `py`, qui
+écrivent dans le paquet déjà chargé.
 
 `dev.sh` retrouve **lui-même** le bon conteneur (celui dont le `dags/` monté est celui de ce dépôt)
 quand plusieurs environnements `astro dev` tournent en parallèle.
@@ -222,13 +302,14 @@ js/                               sources React (webpack + bun, externals global
   src/hooks/                      logistique : `useRuns` (fetch + refresh + horloge),
                                    `useChartWidth` (ResizeObserver), `useHoverTip` (tooltip
                                    délégué), `useUrlSync` (URL partageable), `useRibbon` (onglets)
-  src/components/                 rendu : `GanttChart` (chargement / vide / gantt groupé ou à plat),
-                                   `Bar`, `DagRow`, `GroupHeader`, `TimeScale`,
+  src/components/                 rendu : `GanttChart` (chargement / vide / gantt groupé ou à plat,
+                                   + le calque des repères verticaux sur les lignes),
+                                   `Bar`, `DagRow`, `GroupHeader`, `TimeScale`, `RunningNowLine`,
                                    `StateLegend`, `HoverTip`, `Select`, `ControlRibbon`
   src/DagGanttWidget.jsx          le **conteneur** : état de la vue, `useMemo` de dérivation,
                                    assemblage (l'état vit là, les composants reçoivent des props)
 dags/gantt_demo.py                3 DAGs de démo (success / failed / running, tags)
-tests/test_plugin_packaging.py    entry point, URLs, bundle, contrat d'API, version lue du tag
+tests/test_plugin_packaging.py    entry point, URLs, bundle, contrat d'API (bornes incluses), version lue du tag
 plans/                            plans d'architecture (dont les choix de distribution §5)
 ```
 
@@ -240,7 +321,7 @@ bunx react-doctor@0.9.22          # santé du front : score + pièges React (0,4
 ./build.sh
 uv venv .venv && uv pip install --python .venv/bin/python dist/*.whl pytest httpx
 AIRFLOW_HOME=$PWD/.airflow-home .venv/bin/airflow db migrate    # 2 s sur sqlite
-AIRFLOW_HOME=$PWD/.airflow-home .venv/bin/pytest -q -rs tests    # → 9 passed
+AIRFLOW_HOME=$PWD/.airflow-home .venv/bin/pytest -q -rs tests    # → 12 passed
 ```
 
 Côté JS, deux étages, parce qu'ils ne prouvent pas la même chose :
@@ -248,19 +329,28 @@ Côté JS, deux étages, parce qu'ils ne prouvent pas la même chose :
 - **`bun run test`** — quatre fichiers sur `js/src/lib/`, la partie du front testable **sans
   navigateur ni React** (zéro dépendance ; `node js/test/xxx.test.mjs` marche aussi, Node ≥ 23
   détecte l'ESM du `.js`, à un avertissement `package.json#type` près) :
-  `aggregation.test.mjs` (40 tests : ce qui est fusionné, la couleur d'un bucket, ses bornes,
-  son lien, et désormais la **géométrie et le libellé d'une barre**), `time.test.mjs` (formats,
-  fenêtre auto/journée, plancher de 3 h, graduations alignées sur les heures rondes),
-  `grouping.test.mjs` (tag principal, étapes prioritaires, « autre » en dernier),
-  `view.test.mjs` (filtres, compteurs hors état, tri des lignes, granularité `auto`, runs
-  fusionnés dans la même tranche, et l'**aller/retour URL ⇄ vue**).
+  `aggregation.test.mjs` (41 tests : ce qui est fusionné, la couleur d'un bucket, ses bornes,
+  son lien — donc le **lien d'une journée à borne décalée**, qui doit pointer sur la fenêtre réellement
+  affichée — et la géométrie d'une barre), `time.test.mjs` (formats, fenêtre auto/journée, plancher de
+  3 h, graduations alignées sur les heures rondes, et tout ce qui touche à la **journée à borne** :
+  `dayWindow` à minuit et à 19 h, contiguïté de deux pages, jours de 23 et 25 h, `utcMidnights`,
+  dédoublonnage des crans de 4 h), `grouping.test.mjs` (tag principal, étapes prioritaires, « autre »
+  en dernier), `view.test.mjs` (filtres, compteurs hors état, tri des lignes, granularité `auto`, runs
+  fusionnés dans la même tranche, aller/retour URL ⇄ vue **y compris `dayend`**).
+
+  `time.test.mjs` **fixe `process.env.TZ = 'Europe/Paris'`** en première ligne. Un test de changement
+  d'heure écrit sur le fuseau de la machine se tait en CI (les runners sont en UTC) : il passe, et ne
+  prouve rien. Le fuseau est donc un ingrédient du test, pas une hypothèse sur l'hôte.
 - **`bun run test:dom`** — `js/test/render.test.mjs` monte **le vrai composant** dans un DOM
   (happy-dom, seule dév-dependance ajoutée pour ça ; la wheel ne change pas) sur **1127 runs** et
   compte ce qui est rendu : `bin=off` → 1127 barres, buckets 5 min → **170**, auto → **30**, un seul
   tooltip, et des liens sur le nom du DAG, les runs uniques et les buckets (journée, sans état). Les externals de
   production (`@chakra-ui/react`, `react-router-dom`) y sont stubbés comme l'hôte les fournit, et le
   test **échoue sur le moindre avertissement React** — une clé dupliquée ne doit pas survivre behind
-  un rendu « qui s'affiche quand même ».
+  un rendu « qui s'affiche quand même ». Il vérifie aussi le **contrat de bout en bout** de la journée
+  à borne (`?dayend=19`) : la requête `/api/runs` doit partir avec les instants `[veille 19:00,
+  jour 19:00)` calculés par le navigateur, afficher `00h UTC` sur l'axe et les bornes dans l'en-tête —
+  et, réglage par défaut, demander **exactement** la journée calendaire d'avant, à la milliseconde près.
 
 Trois pièges évités par ces quatre lignes : installer **la wheel** et non `-e .` (l'editable échoue
 sans `DAG_GANTT_JS_DIR` et, surtout, ne teste pas l'artefact livré) ; `httpx`, requis par
@@ -445,6 +535,12 @@ Ce dépôt est la maison d'un plugin, **pas d'une plateforme**. Hors POC, et ass
   3.12/3.13/3.14 et **l'exécution** en 3.14 (la version du runtime). Tester la borne basse
   (`airflow 3.1` × Python 3.12) demanderait les `constraints-*` d'Airflow, donc trois environnements
   complets.
+
+- **l'heure de fin de journée ne se mémorise nulle part** : ni variable d'instance, ni préférence en
+  base, ni `localStorage`. Une page ouverte sans `?dayend=` dessine la journée calendaire, même si la
+  page d'avant était à 19 h. Volontaire : un seul porteur de la borne (l'URL) écarte le « pourquoi
+  est-ce que ça s'ouvre à 19 h chez toi et à minuit chez moi », et une prod qui veut 19 h par défaut
+  met un lien favori `?dayend=19` dans son menu plutôt qu'une variable d'install de plus (§2.4).
 
 Pistes produit : durcir l'API (`GetUserDep`), fenêtre glissante multi-jours, surcouche « criticité »
 par tag, panneaux `dashboard`, validation sur le Helm Chart officiel [apache/airflow][helm-airflow]
